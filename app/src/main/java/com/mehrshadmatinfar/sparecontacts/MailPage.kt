@@ -1,500 +1,520 @@
 package com.mehrshadmatinfar.sparecontacts
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
-import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.*
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mehrshadmatinfar.sparecontacts.data.SpareContact
+import java.util.UUID
 import kotlinx.coroutines.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
-private enum class Service(
-    val title: String,
-    val icon: ImageVector,
-    val tint: Color,
-    val host: String = "",
-) {
-    Google("Google", Icons.Rounded.AlternateEmail, Color(0xffbd3933), "imap.gmail.com"),
-    Microsoft("Outlook, Hotmail and Live", Icons.Rounded.Inbox, Color(0xff1766b8)),
-    Yahoo("Yahoo", Icons.Rounded.Mail, Color(0xff7639ae), "imap.mail.yahoo.com"),
-    Exchange("Exchange and Office 365", Icons.Rounded.Business, Color(0xff047988)),
-    Other("Other", Icons.Rounded.Dns, Color(0xff52667b)),
+fun Context.copyLog() {
+    val log = settings.getString("log", "").orEmpty()
+    if (log.isBlank()) return toast("No entries yet.")
+    getSystemService(ClipboardManager::class.java)
+        ?.setPrimaryClip(ClipData.newPlainText("Spare Contacts", log))
+    toast("Connection log copied")
 }
 
-@Composable
-private fun ServiceIcon(service: Service) {
-    Icon(
-        service.icon,
-        null,
-        Modifier.size(44.dp).background(service.tint, RoundedCornerShape(14.dp)).padding(10.dp),
-        tint = Color.White,
-    )
+private enum class Method(val title: String, val detail: String) {
+    Active("ActiveSync", "Mobile Exchange · Directory or personal contacts"),
+    Ews("Exchange Web Services", "Work server · Directory or personal contacts"),
+    Graph("Microsoft Graph", "Microsoft 365 · Sign in with Microsoft"),
+    Dav("CardDAV", "HTTPS address book collection"),
+}
+
+private fun Context.deviceId(): String {
+    val existing = settings.getString("deviceId", null)
+    if (existing != null) return existing
+    val fresh = UUID.randomUUID().toString().replace("-", "")
+    settings.edit().putString("deviceId", fresh).apply()
+    return fresh
 }
 
 @Composable
 fun MailPage(vm: Book) {
-    var provider by remember { mutableStateOf<Service?>(null) }
-    val service = provider
-    if (service == null) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 24.dp)) {
-            item {
-                Icon(
-                    Icons.Rounded.MarkEmailRead,
-                    null,
-                    Modifier.padding(8.dp).size(46.dp),
-                    tint = colors.primary,
-                )
-                Text(
-                    "Set up email",
-                    style = type.headlineLarge,
-                    modifier = Modifier.padding(top = 14.dp, start = 8.dp),
-                )
-                Text(
-                    "Connect here without adding an Android account.",
-                    style = type.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 28.dp),
-                )
-            }
-            items(Service.entries) { item ->
-                HorizontalDivider(color = colors.outlineVariant)
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clickable { provider = item }
-                        .padding(horizontal = 8.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    ServiceIcon(item)
-                    Column(Modifier.weight(1f)) {
-                        Text(item.title, style = type.titleMedium)
-                        if (item == Service.Exchange)
-                            Text(
-                                "Directory, contacts and inbox",
-                                style = type.bodySmall,
-                                color = colors.onSurfaceVariant,
-                            )
-                        if (item == Service.Other)
-                            Text(
-                                "Secure IMAP",
-                                style = type.bodySmall,
-                                color = colors.onSurfaceVariant,
-                            )
+    val ctx = LocalContext.current
+    val saved by vm.people.collectAsStateWithLifecycle()
+    var method by remember { mutableStateOf<Method?>(null) }
+    var accounts by remember { mutableStateOf(false) }
+    if (accounts) {
+        AccountDirectory(vm, saved) { accounts = false }
+        return
+    }
+    val chosen = method
+    if (chosen == null) {
+        val last = ctx.settings.getString("lastCategory", "Work") ?: "Work"
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Directory", style = type.headlineLarge)
+            val count = saved.count { it.category.equals(last, true) }
+            if (count > 0)
+                Panel {
+                    Option(
+                        Icons.Rounded.Folder,
+                        "$last · $count saved",
+                        "Available offline in Spare",
+                    ) {
+                        vm.openCategory(saved.first { it.category.equals(last, true) }.category)
                     }
-                    Icon(Icons.Rounded.ChevronRight, null, tint = colors.onSurfaceVariant)
+                }
+            Text(
+                "Choose a contact service approved by your organization. Only the selected method will be used.",
+                style = type.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+            Panel {
+                Option(
+                    Icons.Rounded.AccountCircle,
+                    "Android account directory",
+                    "Use a connected account without signing in again",
+                ) {
+                    accounts = true
+                }
+                HorizontalDivider()
+                for (choice in Method.entries) {
+                    Option(
+                        when (choice) {
+                            Method.Active -> Icons.Rounded.Sync
+                            Method.Ews -> Icons.Rounded.Business
+                            Method.Graph -> Icons.Rounded.Cloud
+                            Method.Dav -> Icons.Rounded.Dns
+                        },
+                        choice.title,
+                        choice.detail,
+                    ) {
+                        method = choice
+                    }
+                    if (choice != Method.Dav) HorizontalDivider()
                 }
             }
-            item {
-                HorizontalDivider(color = colors.outlineVariant)
-                Text(
-                    "Connection errors are available in Settings → Connection log.",
-                    modifier = Modifier.padding(12.dp),
-                    style = type.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
+            Panel {
+                Option(
+                    Icons.Rounded.FolderOpen,
+                    "Other sources",
+                    "Google Contacts, vCard, CSV or backup",
+                ) {
+                    vm.importing = true
+                }
             }
+            LogActions()
         }
-    } else key(service) { Account(vm, service) { provider = null } }
+    } else key(chosen) { ConnectDirectory(vm, chosen, saved) { method = null } }
+}
+
+private fun Book.openCategory(value: String) {
+    query = ""
+    favorites = false
+    filter = value
+    page = Page.People
 }
 
 @Composable
-private fun Account(vm: Book, service: Service, close: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var address by remember { mutableStateOf("") }
-    var server by remember { mutableStateOf(service.host) }
-    var port by remember { mutableStateOf("993") }
-    var user by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var clientId by remember {
-        mutableStateOf(context.settings.getString("clientId", "").orEmpty())
+internal fun LogActions() {
+    val ctx = LocalContext.current
+    TextButton({ ctx.copyLog() }) {
+        Icon(Icons.Rounded.ContentCopy, null)
+        Spacer(Modifier.width(8.dp))
+        Text("Copy connection log")
     }
-    var config by remember { mutableStateOf(false) }
-    var online by remember { mutableStateOf(service == Service.Microsoft) }
-    var action by remember { mutableIntStateOf(0) }
-    var query by remember { mutableStateOf("") }
-    var messages by remember { mutableStateOf<List<MailItem>?>(null) }
-    var detail by remember { mutableStateOf<MailItem?>(null) }
-    var matches by remember { mutableStateOf<List<SpareContact>?>(null) }
+}
+
+@Composable
+private fun ConnectDirectory(
+    vm: Book,
+    method: Method,
+    saved: List<SpareContact>,
+    exit: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val graph = method == Method.Graph
+    val active = method == Method.Active
+    val dav = method == Method.Dav
+    var mode by remember { mutableIntStateOf(if (dav) 1 else 0) }
+    val search = mode == 0
+    var version by remember { mutableIntStateOf(0) }
+    val versions = listOf("14.1", "12.1", "16.1")
+    val protocol = versions[version]
+    var term by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var login by remember { mutableStateOf("") }
+    var server by remember { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
+    var clientId by remember { mutableStateOf(ctx.settings.getString("clientId", "").orEmpty()) }
     var job by remember { mutableStateOf<Job?>(null) }
-    var code by remember { mutableStateOf<DeviceCode?>(null) }
-    val endpoint = remember(server) { runCatching { exchangeEndpoint(server) }.getOrNull() }
-    val localExchange = service == Service.Exchange && !online
-    val directory = localExchange && action == 0
-    val label =
-        when {
-            directory -> "Search directory"
-            localExchange && action == 1 -> "Get contacts"
-            online -> "Sign in with Microsoft"
-            else -> "Download inbox"
+    var deviceCode by remember { mutableStateOf<DeviceCode?>(null) }
+    var status by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<SpareContact>?>(null) }
+    var category by remember {
+        mutableStateOf(ctx.settings.getString("lastCategory", "Work") ?: "Work")
+    }
+    val endpoint =
+        remember(server) {
+            runCatching {
+                    when (method) {
+                        Method.Graph -> null
+                        Method.Active -> activeEndpoint(server)
+                        Method.Ews -> exchangeEndpoint(server)
+                        Method.Dav ->
+                            server.toHttpUrl().also {
+                                require(
+                                    it.isHttps &&
+                                        it.username.isBlank() &&
+                                        it.password.isBlank() &&
+                                        it.query == null &&
+                                        it.fragment == null
+                                )
+                            }
+                    }
+                }
+                .getOrNull()
         }
     fun back() {
-        when {
-            job != null -> job?.cancel()
-            detail != null -> detail = null
-            messages != null -> messages = null
-            matches != null -> matches = null
-            config -> {
-                password = ""
-                config = false
-            }
-            else -> close()
+        if (job != null) job?.cancel()
+        else if (results != null) results = null
+        else {
+            secret = ""
+            exit()
         }
     }
     BackHandler { back() }
     fun connect() {
-        val name = service.name
-        val login = user.trim().ifBlank { address.trim() }
-        val secret = password
-        val target = server.trim()
-        val number = port.toIntOrNull() ?: 0
-        val term = query.trim()
-        val mode = action
-        val ms = online
-        val ews = localExchange
-        val id = clientId.trim()
-        password = ""
+        if (job != null) return
+        val password = secret
+        secret = ""
+        val op =
+            when {
+                search -> "Directory search"
+                mode == 2 -> "Organization"
+                else -> "Personal contacts"
+            }
+        val label = method.title + (if (active) " $protocol" else "") + " · " + op
+        val address = email.trim()
+        val username = login.trim().ifBlank { address }
+        val name = term.trim()
+        val appId = clientId.trim()
+        val started = android.os.SystemClock.elapsedRealtime()
+        fun record(message: String) {
+            val elapsed = android.os.SystemClock.elapsedRealtime() - started
+            ctx.record(label, "$message · $elapsed ms")
+        }
+        status = ""
         job =
             scope.launch {
                 try {
-                    if (ms) context.settings.edit().putString("clientId", id).apply()
-                    if (ews) {
-                        val exchange = Exchange(requireNotNull(endpoint), login, secret)
-                        when (mode) {
-                            0 -> matches = withContext(Dispatchers.IO) { exchange.directory(term) }
-                            1 -> matches = withContext(Dispatchers.IO) { exchange.contacts() }
-                            else -> messages = withContext(Dispatchers.IO) { exchange.inbox() }
+                    val list =
+                        withContext(Dispatchers.IO) {
+                            when (method) {
+                                Method.Active -> {
+                                    val source =
+                                        ActiveContacts(
+                                            requireNotNull(endpoint),
+                                            address,
+                                            username,
+                                            password,
+                                            ctx.deviceId(),
+                                            protocol,
+                                        )
+                                    if (search) source.search(name) else source.contacts()
+                                }
+                                Method.Ews -> {
+                                    val source =
+                                        Exchange(requireNotNull(endpoint), username, password)
+                                    if (search) source.directory(name) else source.contacts()
+                                }
+                                Method.Graph -> {
+                                    val permission =
+                                        if (mode == 1) "Contacts.Read" else "User.ReadBasic.All"
+                                    val token =
+                                        Providers.token(appId, permission) {
+                                            withContext(Dispatchers.Main) { deviceCode = it }
+                                        }
+                                    Providers.graph(token, mode != 1, if (search) name else "")
+                                }
+                                Method.Dav ->
+                                    Providers.cardDav(
+                                        requireNotNull(endpoint).toString(),
+                                        username,
+                                        password,
+                                    )
+                            }.distinctBy { it.saveKey() }
                         }
-                    } else
-                        messages =
-                            withContext(Dispatchers.IO) {
-                                if (ms)
-                                    microsoftInbox(id) {
-                                        withContext(Dispatchers.Main) { code = it }
-                                    }
-                                else imapInbox(target, number, login, secret)
-                            }
-                    context.record(name, "Connected")
+                    results = list
+                    status = "Received ${list.size} contacts"
+                    record(status)
                 } catch (e: CancellationException) {
+                    record("Cancelled")
                     throw e
                 } catch (e: Exception) {
-                    val text = diagnostic(e)
-                    vm.error = text
-                    context.record(name, text)
+                    status = diagnostic(e)
+                    record(status)
                 } finally {
-                    code = null
+                    deviceCode = null
                     job = null
                 }
             }
     }
+    val ready =
+        (!search || term.trim().length in 2..256) &&
+            if (graph) clientId.isNotBlank()
+            else
+                endpoint != null &&
+                    secret.isNotBlank() &&
+                    (email.isNotBlank() || login.isNotBlank()) &&
+                    (!active || '@' in email)
     Column(Modifier.fillMaxSize().imePadding()) {
-        Row(
-            Modifier.fillMaxWidth().padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-            ServiceIcon(service)
-            Spacer(Modifier.weight(1f))
-            TextButton({
-                job?.cancel()
-                password = ""
-                close()
-            }) {
-                Text("Close")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(::back) {
+                Text(if (job != null) "Cancel" else if (results != null) "Back" else "Methods")
             }
+            Text(
+                method.title,
+                style = type.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton({ ctx.copyLog() }) { Icon(Icons.Rounded.ContentCopy, "Copy log") }
         }
-        val current = detail
-        val list = messages
-        val people = matches
+        val rows = results
         when {
-            current != null -> ReadMessage(vm, current)
-            list != null -> Inbox(list) { detail = it }
-            people != null -> DirectoryResult(vm, people, directory, ::back)
             job != null ->
                 Column(
-                    Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+                    Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                    val device = code
-                    if (device == null) Text("Connecting…")
+                    val code = deviceCode
+                    if (code == null) Text("Connecting…")
                     else {
                         Text(
-                            "Use this code on Microsoft’s sign-in page. Approve Mail.Read and return here."
+                            "Confirm the requested contact permission on Microsoft’s sign-in page."
                         )
-                        SelectionContainer { Text(device.code, style = type.headlineLarge) }
-                        Button({ context.open(device.url) }) { Text("Sign in with Microsoft") }
-                    }
-                    TextButton({ job?.cancel() }) { Text("Cancel") }
-                }
-            !config ->
-                Column(
-                    Modifier.verticalScroll(rememberScrollState()).padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(22.dp),
-                ) {
-                    Text("Enter your email address", style = type.headlineLarge)
-                    OutlinedTextField(
-                        address,
-                        { address = it.trim() },
-                        Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = CircleShape,
-                        label = { Text("Email") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    )
-                    Button(
-                        {
-                            config = true
-                            user = address
-                        },
-                        Modifier.align(Alignment.End),
-                        enabled = android.util.Patterns.EMAIL_ADDRESS.matcher(address).matches(),
-                    ) {
-                        Text("Next")
+                        SelectionContainer { Text(code.code, style = type.headlineLarge) }
+                        Button({ ctx.open(code.url) }) { Text("Sign in with Microsoft") }
                     }
                 }
+            rows != null -> Results(vm, rows, saved, category, { category = it }, search, ::back)
             else ->
                 Column(
                     Modifier.fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(bottom = 22.dp),
+                        .padding(bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(service.title, style = type.headlineSmall)
-                    Text(address, style = type.bodyMedium, color = colors.onSurfaceVariant)
-                    if (service == Service.Exchange)
-                        Choices(listOf("Work server", "Microsoft 365"), if (online) 1 else 0) {
-                            online = it == 1
-                            password = ""
+                    if (!dav)
+                        Choices(
+                            if (graph) listOf("Search", "Personal", "Organization")
+                            else listOf("Directory", "Personal contacts"),
+                            mode,
+                        ) {
+                            mode = it
+                            status = ""
                         }
-                    when {
-                        online -> {
-                            Text(
-                                "Use a Microsoft public client ID with Mail.Read. Select your mailbox on Microsoft’s sign-in page.",
-                                style = type.bodyMedium,
-                            )
-                            Field("Application (client) ID", clientId) { clientId = it }
-                            TextButton({
-                                context.open("$PROJECT/blob/main/docs/ARCHITECTURE.md")
-                            }) {
-                                Text("Registration guide")
-                            }
-                        }
-                        localExchange -> {
-                            Choices(listOf("Directory", "Contacts", "Inbox"), action) {
-                                action = it
-                            }
-                            if (directory) {
-                                Field("Name, alias or email", query) { query = it }
-                                Text(
-                                    "Search your organization’s directory with at least two characters. Review up to 100 matches before saving.",
-                                    style = type.bodySmall,
-                                )
-                            } else if (action == 1)
-                                Text(
-                                    "Read up to 100 personal contacts from your default Exchange folder.",
-                                    style = type.bodySmall,
-                                )
-                            Field("OWA or EWS address", server, KeyboardType.Uri) {
-                                server = it.trim()
-                                password = ""
-                            }
-                            Text(
-                                if (endpoint != null) "Connect to $endpoint"
-                                else
-                                    "Paste your HTTPS webmail address. Verify the EWS server before entering credentials.",
-                                color = colors.primary,
-                                style = type.bodyMedium,
-                            )
-                            Field("Username or DOMAIN\\user", user) { user = it }
-                            Secret("Exchange password", password) { password = it }
-                            Text(
-                                "Requires Exchange Web Services with Basic authentication over HTTPS. A browser-only sign-in or Windows authentication requires help from your administrator.",
-                                style = type.bodySmall,
-                            )
-                        }
-                        else -> {
-                            if (service == Service.Other) {
-                                Field("IMAP hostname", server, KeyboardType.Uri) {
-                                    server = it.trim()
-                                    password = ""
-                                }
-                                Field("TLS port", port, KeyboardType.Number) {
-                                    port = it.latinDigits()
-                                }
-                                Field("Username", user) { user = it }
-                            } else Text("IMAP over TLS · $server · $port", color = colors.primary)
-                            Secret("App password", password) { password = it }
-                            Text(
-                                "Use a provider-issued app password with IMAP enabled. OAuth-only accounts cannot sign in with this method.",
-                                style = type.bodySmall,
-                            )
+                    if (active) {
+                        Text("Protocol version", style = type.labelMedium)
+                        Choices(versions, version) {
+                            version = it
+                            status = ""
                         }
                     }
-                    if (!localExchange || action == 2)
+                    if (search) {
+                        Field("Name, alias or email", term) { term = it }
                         Text(
-                            "Read the latest $MAIL_LIMIT inbox messages as text. Save individual messages to a file. No attachments.",
+                            "Search up to 100 matches. Save results to a category for offline use.",
+                            style = type.bodySmall,
+                        )
+                    } else
+                        Text(
+                            if (mode == 2)
+                                "Download the organization names and email addresses permitted by your administrator."
+                            else "Download contacts from your address book for review.",
                             style = type.bodyMedium,
                         )
-                    Text(
-                        "Passwords and messages are kept out of backups and logs. Leaving Email clears this session.",
-                        style = type.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                    val ready =
-                        when {
-                            online -> clientId.isNotBlank()
-                            localExchange ->
-                                endpoint != null &&
-                                    password.isNotEmpty() &&
-                                    (!directory || query.trim().length in 2..256)
-                            else ->
-                                server.isNotBlank() &&
-                                    port.toIntOrNull() in 1..65535 &&
-                                    password.isNotEmpty()
-                        }
-                    Button(::connect, Modifier.fillMaxWidth(), enabled = ready) { Text(label) }
-                }
-        }
-    }
-}
-
-@Composable
-private fun DirectoryResult(vm: Book, people: List<SpareContact>, work: Boolean, back: () -> Unit) {
-    var filter by remember { mutableStateOf("") }
-    val rows = remember(people, filter) { people.filter { it.matchesSearch(filter) } }
-    Column(Modifier.fillMaxSize()) {
-        Text(if (work) "Directory" else "Your contacts", style = type.headlineMedium)
-        if (people.isEmpty()) {
-            Empty(
-                "No results",
-                "Try a different name or email address.",
-                Icons.Rounded.Search,
-                "Back",
-                back,
-            )
-            return
-        }
-        Field("Search these results", filter) { filter = it }
-        TextButton({ vm.review(rows) }, enabled = rows.isNotEmpty()) {
-            Text("Review ${rows.size} for import")
-        }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(rows) { person ->
-                Panel {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Avatar(person)
-                        Column(Modifier.weight(1f)) {
-                            Text(person.name, style = type.titleMedium)
-                            if (person.job.isNotBlank()) Text(person.job, style = type.bodyMedium)
-                        }
-                        IconButton({ vm.review(listOf(person)) }) {
-                            Icon(
-                                Icons.Rounded.PersonAddAlt1,
-                                "Review contact",
-                                tint = colors.primary,
-                            )
-                        }
-                    }
-                    SelectionContainer {
+                    if (graph) {
                         Text(
-                            listOf(person.email, person.phone)
-                                .filter { it.isNotBlank() }
-                                .joinToString("\n"),
+                            "Requires an Entra public client ID with " +
+                                if (mode == 1) "Contacts.Read." else "User.ReadBasic.All.",
+                            style = type.bodyMedium,
+                        )
+                        Field("Application (client) ID", clientId) { clientId = it }
+                        TextButton({ ctx.open("$PROJECT/blob/main/docs/ARCHITECTURE.md") }) {
+                            Text("Registration guide")
+                        }
+                    } else {
+                        Field(
+                            if (dav) "HTTPS collection URL" else "Server or webmail URL",
+                            server,
+                            KeyboardType.Uri,
+                        ) {
+                            server = it.trim()
+                            secret = ""
+                        }
+                        Text(
+                            if (endpoint != null) "Connect to $endpoint"
+                            else
+                                "Check your organization’s HTTPS address before entering credentials.",
+                            color = colors.primary,
+                            style = type.bodySmall,
+                        )
+                        if (active)
+                            Field("Work email", email, KeyboardType.Email) { email = it.trim() }
+                        Field(
+                            if (active) "Username (defaults to email)" else "Email or DOMAIN\\user",
+                            login,
+                        ) {
+                            login = it
+                        }
+                        Secret(if (dav) "App password" else "Password", secret) { secret = it }
+                        Text(
+                            "Uses Basic authentication over HTTPS. Passwords are cleared on submission. Managed devices or single sign-on may require an approved client.",
+                            style = type.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Inbox(list: List<MailItem>, open: (MailItem) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize()) {
-        item { Text("Inbox", style = type.headlineMedium, modifier = Modifier.padding(8.dp)) }
-        if (list.isEmpty())
-            item { Empty("No messages", "This inbox has no recent messages.", Icons.Rounded.Inbox) }
-        items(list) { message ->
-            Column(
-                Modifier.fillMaxWidth().clickable { open(message) }.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    message.author,
-                    style = type.titleMedium,
-                    color = colors.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    message.title,
-                    style = type.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(message.received, style = type.bodySmall, color = colors.onSurfaceVariant)
-            }
-            HorizontalDivider()
-        }
-    }
-}
-
-@Composable
-private fun ReadMessage(vm: Book, message: MailItem) {
-    val context = LocalContext.current
-    val save =
-        rememberLauncherForActivityResult(CreateDocument("text/plain")) { uri ->
-            if (uri != null)
-                vm.runTask("Unable to save this message.") {
-                    withContext(Dispatchers.IO) {
-                        requireNotNull(context.contentResolver.openOutputStream(uri)).use {
-                            it.write(message.asText().toByteArray())
-                        }
+                    Button(::connect, Modifier.fillMaxWidth(), enabled = ready) {
+                        Text(if (search) "Search directory" else "Download contacts")
                     }
-                    context.toast("Saved message")
+                    if (status.isNotBlank())
+                        Panel {
+                            Text(status, color = colors.onSurface)
+                            LogActions()
+                        }
                 }
         }
-    Column(
-        Modifier.verticalScroll(rememberScrollState()).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(message.title, style = type.headlineSmall)
-        Text(message.author, style = type.titleMedium)
-        if (message.email.isNotBlank()) Text(message.email, color = colors.primary)
-        Text(message.received, style = type.bodySmall)
-        Row {
-            TextButton({ save.launch("message.txt") }) { Text("Save text") }
-            if ('@' in message.email)
-                TextButton({
-                    vm.review(listOf(SpareContact(name = message.author, email = message.email)))
-                }) {
-                    Text("Save sender")
-                }
-        }
-        HorizontalDivider()
-        SelectionContainer { Text(message.body) }
     }
+}
+
+@Composable
+internal fun Results(
+    vm: Book,
+    rows: List<SpareContact>,
+    saved: List<SpareContact>,
+    category: String,
+    change: (String) -> Unit,
+    search: Boolean,
+    back: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf(false) }
+    var onlyEmails by remember { mutableStateOf(false) }
+    val group = category.trim()
+    val existing = remember(saved, group) { saved.filter { it.category.equals(group, true) } }
+    val keys = remember(existing) { existing.mapTo(hashSetOf()) { it.saveKey() } }
+    val shown =
+        remember(rows, query, onlyEmails) {
+            rows.filter { it.matchesSearch(query) && (!onlyEmails || it.email.isNotBlank()) }
+        }
+    val fresh = remember(shown, keys) { shown.filterNot { it.saveKey() in keys } }
+    val valid = group.length in 1..256
+    fun save(items: List<SpareContact>) {
+        vm.saveDirectory(
+            if (onlyEmails) items.map { SpareContact(name = it.name, email = it.email) } else items,
+            existing.firstOrNull()?.category ?: group,
+        )
+    }
+    if (rows.isEmpty()) {
+        Empty(
+            "No contacts found",
+            "Try a different search or contact source.",
+            Icons.Rounded.Search,
+            "Back",
+            back,
+        )
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Text("${rows.size} contacts", style = type.headlineSmall)
+            if (search && rows.size == 100) Text("Narrow your search for more precise results.")
+            Field("Save to category", category) { change(it) }
+            val categories = remember(saved) { saved.map { it.category }.distinct().sorted() }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(categories) { value ->
+                    FilterChip(value == group, { change(value) }, { Text(value) })
+                }
+            }
+            Field("Filter results", query) { query = it }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(onlyEmails, { onlyEmails = it })
+                Text("Names and email addresses only")
+            }
+            Button(
+                { confirm = true },
+                Modifier.fillMaxWidth(),
+                enabled = valid && fresh.isNotEmpty() && !vm.busy,
+            ) {
+                Text("Save ${fresh.size} new contacts")
+            }
+            if (existing.isNotEmpty())
+                TextButton({ vm.openCategory(existing.first().category) }) {
+                    Text("Open $group · ${existing.size} saved")
+                }
+        }
+        items(shown, key = { it.saveKey() }) { p ->
+            Panel {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Avatar(p, 40.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(p.name, style = type.titleMedium)
+                        if (!onlyEmails && p.job.isNotBlank()) Text(p.job, style = type.bodyMedium)
+                    }
+                    if (p.saveKey() in keys)
+                        Icon(Icons.Rounded.CheckCircle, "Saved", tint = colors.primary)
+                    else
+                        TextButton({ save(listOf(p)) }, enabled = valid && !vm.busy) {
+                            Text("Save")
+                        }
+                }
+                SelectionContainer {
+                    Text(
+                        if (onlyEmails) p.email
+                        else listOf(p.email, p.phone).filter { it.isNotBlank() }.joinToString("\n"),
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+    if (confirm)
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Save to $group?") },
+            text = {
+                Text(
+                    "Add ${fresh.size} contacts to Spare for offline access. Existing contacts stay unchanged."
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    confirm = false
+                    save(fresh)
+                }) {
+                    Text("Save contacts")
+                }
+            },
+            dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
+        )
 }

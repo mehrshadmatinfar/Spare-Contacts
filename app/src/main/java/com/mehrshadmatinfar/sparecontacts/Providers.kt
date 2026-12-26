@@ -23,7 +23,8 @@ data class DeviceCode(val code: String, val url: String)
 
 fun Context.record(provider: String, message: String) {
     val log = settings.getString("log", "").orEmpty()
-    val entry = "${Instant.now().truncatedTo(ChronoUnit.SECONDS)} · $provider · $message"
+    val entry =
+        "v${BuildConfig.VERSION_NAME} · ${Instant.now().truncatedTo(ChronoUnit.SECONDS)} · $provider · $message"
     settings
         .edit()
         .putString("log", (entry + "\n" + log).lines().take(30).joinToString("\n"))
@@ -33,12 +34,6 @@ fun Context.record(provider: String, message: String) {
 fun diagnostic(e: Exception) =
     when (e) {
         is ProviderFailure -> e.reason
-        is javax.mail.AuthenticationFailedException ->
-            "IMAP login failed. Check the username, app password and IMAP access."
-        is javax.mail.MessagingException ->
-            if (e.cause is SSLException)
-                "IMAP certificate error. Check the server name and certificate."
-            else "IMAP unavailable. Verify the TLS host, port and provider settings."
         is SSLException -> "TLS error. Check the server certificate and device clock."
         is UnknownHostException -> "Host not found. Check the address and internet connection."
         is SocketTimeoutException -> "Request timed out. Try again on a stable network."
@@ -51,28 +46,39 @@ fun diagnostic(e: Exception) =
 object Providers {
     private val client =
         OkHttpClient.Builder()
+            .retryOnConnectionFailure(false)
             .followRedirects(false)
             .followSslRedirects(false)
             .callTimeout(40, TimeUnit.SECONDS)
             .build()
     private const val AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0/"
 
-    internal fun request(req: Request, poll: Boolean = false): String {
+    internal fun request(req: Request, poll: Boolean = false): String =
+        bytes(req, poll).decodeToString()
+
+    internal fun bytes(req: Request, poll: Boolean = false): ByteArray {
         client.newCall(req).execute().use { response ->
             if (response.isSuccessful || (poll && response.code == 400))
-                return requireNotNull(response.body).byteStream().limited().decodeToString()
-            if (response.code == 401 && req.url.encodedPath.endsWith("/Exchange.asmx", true)) {
-                val schemes = response.challenges().map { it.scheme.lowercase() }
-                val advice =
-                    if ("basic" !in schemes && schemes.isNotEmpty())
-                        "The server requires a different sign-in method. Ask IT about EWS access."
-                    else "Check your Exchange username, password and permission to use EWS."
-                throw ProviderFailure("HTTP 401. $advice")
+                return requireNotNull(response.body).byteStream().limited()
+            if (response.code == 401) {
+                val offered =
+                    response
+                        .headers("WWW-Authenticate")
+                        .flatMap { it.split(",") }
+                        .map { it.trim().substringBefore(" ").lowercase() }
+                        .filter { it in setOf("ntlm", "negotiate", "basic", "bearer", "digest") }
+                        .distinct()
+                val detail = if (offered.isEmpty()) "unspecified" else offered.joinToString(", ")
+                val hint =
+                    if (offered.isNotEmpty() && "basic" !in offered)
+                        "Check the required sign-in method with IT."
+                    else "Check username and access policy before retrying."
+                throw ProviderFailure("HTTP 401. Authentication advertised: $detail. $hint")
             }
             val advice =
                 when (response.code) {
                     400 -> "Check the client ID, requested permissions or server URL."
-                    401 -> "Sign in again or check your app password."
+                    449 -> "Device provisioning required. Use your approved company app."
                     403 -> "Access denied. Check your organization’s policy."
                     404,
                     405 -> "Check the service address with your provider."
@@ -187,10 +193,30 @@ object Providers {
         throw ProviderFailure("Sign-in expired. Try again.")
     }
 
-    private suspend fun graph(token: String): List<SpareContact> {
+    internal suspend fun graph(
+        token: String,
+        directory: Boolean = false,
+        search: String = "",
+    ): List<SpareContact> {
         val contacts = mutableListOf<SpareContact>()
         var url =
-            "https://graph.microsoft.com/v1.0/me/contacts?\$top=100&\$select=displayName,mobilePhone,businessPhones,homePhones,emailAddresses,birthday,jobTitle,nickName"
+            if (directory) {
+                val endpoint =
+                    "https://graph.microsoft.com/v1.0/users"
+                        .toHttpUrl()
+                        .newBuilder()
+                        .addQueryParameter("\$select", "id,displayName,mail,userPrincipalName")
+                        .addQueryParameter("\$top", "100")
+                if (search.isNotBlank()) {
+                    val safe = search.trim().replace("'", "''")
+                    endpoint.addQueryParameter(
+                        "\$filter",
+                        "startswith(displayName,'$safe') or startswith(mail,'$safe')",
+                    )
+                }
+                endpoint.build().toString()
+            } else
+                "https://graph.microsoft.com/v1.0/me/contacts?\$top=100&\$select=displayName,mobilePhone,businessPhones,homePhones,emailAddresses,birthday,jobTitle,nickName"
         var pages = 0
         while (url.isNotBlank()) {
             currentCoroutineContext().ensureActive()
@@ -220,10 +246,15 @@ object Providers {
                     for (k in 0 until group.length()) phones += group.getString(k)
                 }
                 val email =
-                    o.optJSONArray("emailAddresses")
-                        ?.optJSONObject(0)
-                        ?.optString("address")
-                        .orEmpty()
+                    if (directory) {
+                        listOf("mail", "userPrincipalName")
+                            .firstNotNullOfOrNull { key -> o.optString(key).takeIf { '@' in it } }
+                            .orEmpty()
+                    } else
+                        o.optJSONArray("emailAddresses")
+                            ?.optJSONObject(0)
+                            ?.optString("address")
+                            .orEmpty()
                 val name = if (o.isNull("displayName")) "" else o.getString("displayName")
                 val title = name.ifBlank { phones.firstOrNull() ?: email }
                 if (title.isNotBlank())
@@ -239,7 +270,8 @@ object Providers {
                             .withBirthday(parseBirth(o.optString("birthday")))
                             .clean()
             }
-            url = page.optString("@odata.nextLink")
+            if (directory && search.isNotBlank()) break
+            url = if (page.isNull("@odata.nextLink")) "" else page.getString("@odata.nextLink")
         }
         return contacts
     }

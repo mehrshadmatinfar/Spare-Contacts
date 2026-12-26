@@ -84,8 +84,8 @@ fun Imports(vm: Book) {
             Panel {
                 Option(
                     Icons.Rounded.Business,
-                    "Exchange directory and mail",
-                    "Look up work contacts or read your inbox",
+                    "Work directory",
+                    "Find colleagues or download address books",
                 ) {
                     vm.importing = false
                     vm.page = Page.Mail

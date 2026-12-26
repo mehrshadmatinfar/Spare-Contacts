@@ -62,7 +62,7 @@ enum class Page(val title: String, val icon: ImageVector) {
     People("Spare", Icons.Rounded.PeopleAlt),
     Phone("Phone", Icons.Rounded.Contacts),
     Dates("Birthdays", Icons.Rounded.Cake),
-    Mail("Email", Icons.Rounded.Email),
+    Mail("Directory", Icons.Rounded.Business),
     Settings("Settings", Icons.Rounded.Settings),
 }
 
@@ -82,6 +82,7 @@ class Book(private val app: Application) : AndroidViewModel(app) {
         phone.close()
     }
 
+    var phoneAll by mutableStateOf(false)
     var phoneQuery by mutableStateOf("")
     var page by mutableStateOf(Page.People)
     var selected by mutableLongStateOf(0L)
@@ -178,6 +179,24 @@ class Book(private val app: Application) : AndroidViewModel(app) {
             favorites = false
             app.refresh()
             app.toast("Imported ${list.size} contacts")
+        }
+
+    fun saveDirectory(list: List<SpareContact>, category: String) =
+        runTask("Couldn’t save contacts. Check the category and available space.") {
+            val seen =
+                dao.all()
+                    .filter { it.category.equals(category.trim(), true) }
+                    .mapTo(mutableSetOf()) { it.saveKey() }
+            val fresh =
+                list
+                    .filter { seen.add(it.saveKey()) }
+                    .map { it.copy(id = 0, category = category.trim()).clean() }
+            if (fresh.isNotEmpty()) {
+                dao.insertAll(fresh)
+                app.settings.edit().putString("lastCategory", category.trim()).apply()
+                app.refresh()
+            }
+            app.toast("Saved ${fresh.size} · ${list.size-fresh.size} already in this category")
         }
 
     fun review(list: List<SpareContact>) {
@@ -349,7 +368,12 @@ private fun Home(vm: Book, people: List<SpareContact>) {
             when (vm.page) {
                 Page.People -> Directory(vm, people)
                 Page.Dates ->
-                    Dates(vm, remember(people, vm.phone.people) { people + vm.phone.people })
+                    Dates(
+                        vm,
+                        remember(people, vm.phone.people) {
+                            birthdaySources(people, vm.phone.people)
+                        },
+                    )
                 Page.Phone -> PhonePage(vm)
                 Page.Mail -> MailPage(vm)
                 Page.Settings -> Settings(vm, people)
@@ -456,12 +480,13 @@ fun Directory(vm: Book, people: List<SpareContact>) {
     }
     val categories = remember(people) { people.map { it.category }.distinct().sorted() }
     val visible =
-        remember(people, query, vm.filter, vm.favorites, device) {
+        remember(people, query, vm.filter, vm.favorites, device, vm.phoneAll) {
             people
                 .filter { p ->
-                    (device ||
-                        ((!vm.favorites || p.favorite) &&
-                            (vm.filter == null || vm.filter == p.category))) &&
+                    (!device || vm.phoneAll || p.phone.isNotBlank() || p.birthDay != null) &&
+                        (device ||
+                            ((!vm.favorites || p.favorite) &&
+                                (vm.filter == null || vm.filter == p.category))) &&
                         p.matchesSearch(query)
                 }
                 .sortedByDescending { it.favorite }
@@ -506,7 +531,7 @@ fun Directory(vm: Book, people: List<SpareContact>) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Phone contacts · ${people.size}",
+                        "Phone contacts · ${visible.size}",
                         Modifier.weight(1f),
                         style = type.titleSmall,
                         color = colors.primary,
@@ -517,6 +542,12 @@ fun Directory(vm: Book, people: List<SpareContact>) {
                     }) {
                         Text("Disconnect")
                     }
+                }
+            }
+        if (device)
+            item {
+                Choices(listOf("Numbers & birthdays", "All contacts"), if (vm.phoneAll) 1 else 0) {
+                    vm.phoneAll = it == 1
                 }
             }
         if (!device && people.isNotEmpty())

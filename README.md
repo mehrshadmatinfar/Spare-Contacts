@@ -2,8 +2,8 @@
   <img src="app/src/main/res/drawable-nodpi/spare_logo.webp" width="104" alt="Spare Contacts logo">
   <h1>Spare Contacts</h1>
   <p>A separate Android address book for the numbers you want to keep out of your phone’s contacts.</p>
-  <p><strong>1.0.1</strong> · Android 8.0+ · Kotlin · Jetpack Compose · Material 3</p>
-  <p><a href="#get-started">Get started</a> · <a href="#birthdays-and-widgets">Birthdays</a> · <a href="#email-and-exchange">Email</a> · <a href="#bring-your-contacts">Import</a> · <a href="#build-and-test">Build</a> · <a href="https://github.com/mehrshadmatinfar/Spare-Contacts/issues">Report a bug</a></p>
+  <p><strong>1.0.2</strong> · Android 8.0+ · Kotlin · Jetpack Compose · Material 3</p>
+  <p><a href="#get-started">Get started</a> · <a href="#birthdays-and-widgets">Birthdays</a> · <a href="#directory">Directory</a> · <a href="#bring-your-contacts">Import</a> · <a href="#build-and-test">Build</a> · <a href="https://github.com/mehrshadmatinfar/Spare-Contacts/issues">Report a bug</a></p>
 </div>
 
 ## About the project
@@ -17,8 +17,12 @@ You can use the local address book without signing in or granting contact access
 | Spare | Search private contacts and add numbers, nicknames and jobs |
 | Phone | Link or disconnect your read-only Android address book |
 | Birthdays | Compare upcoming Jalali and Miladi anniversaries |
-| Email | Look up colleagues, review contacts or read your inbox |
+| Directory | Search work contacts, download supported address books and save selected results by category |
 | Settings | Choose a theme, set reminders, back up contacts and check connection errors |
+
+## Moving from 1.0.1
+
+If your test APK is labeled **Spare Contacts 1.0.2**, it uses a separate package so you can keep both versions installed. First use **Settings → Back up contacts** in the old app. Open **Settings → Import or restore → Open file** in 1.0.2 and review your backup. Verify the count, photos and birthdays before removing any older installation. Link Phone again and add the new widgets. Enable reminders in only one installation to avoid repeated alerts.
 
 ## Get started
 
@@ -33,9 +37,13 @@ Opening an external app gives it the selected address or number. Calls and texts
 
 Open **Phone → Link phone contacts** to grant read access. The Phone tab shows your Android contacts, including their photos, numbers, email addresses and birthdays. Change them in your phone’s Contacts app. Spare Contacts refreshes the linked list on changes and when you return. **Disconnect** removes the linked view and excludes these birthdays from future reminders and widget updates.
 
+**Numbers & birthdays** is the default Phone filter. Choose **All contacts** to include email-only and photo-only entries. Name-only placeholders are skipped. The phone list combines compatible records with the same name and matching phone, email or birthday when possible. It prefers a photo-bearing record. Phone records and existing private copies remain unchanged.
+
 **Spare** holds your private entries. **Birthdays** combines both sources and labels phone entries. Backups only include Spare. If you imported phone contacts with 1.0.0, those copies remain private records. Review them before deleting any duplicates.
 
 ## Birthdays and widgets
+
+Birthdays are grouped by the month and year of their next occurrence in the selected calendar. When a birth year is known, each row shows the current age and the age at the next birthday. On the birthday, the app shows the age reached today.
 
 Enter a birthday in **Jalali** or **Miladi** (Gregorian) using YYYY-MM-DD. Switching calendars converts the full date in the editor. If the year is unknown, enter MM-DD. Both views then follow the original calendar.
 
@@ -46,25 +54,29 @@ The two calendars can place the same anniversary on different days. For someone 
 * **4 × 1** — Four rows show a photo or initials, month/day, name, days remaining and the age the person will turn if the year is known. Today’s birthdays appear larger with a confetti background. Make it taller to see up to eight people. The available space depends on your launcher.
 * **Reminders** — Choose a calendar in Settings and enable birthday reminders. Android 13+ asks for notification permission. The app checks after 8 AM local time. Android may defer background work. Each alert uses the person’s photo or initials.
 
-## Email and Exchange
+## Directory
 
-Open **Email**, select your provider and enter your address. This session runs inside Spare Contacts without adding an account to Android.
+Version 1.0.2 focuses on contact data. It has no inbox or mail-reading permissions. Choose a method approved by your organization. The app only connects when you press the action button and never adds an Android account.
 
-### Find someone in Outlook People
+| Method | Search | Download |
+| --- | --- | --- |
+| Android account directory | Email, number or name lookup through an installed provider | Individual results only when the provider permits copying |
+| ActiveSync | Global Address List, up to 100 matches | Default personal Contacts folder |
+| Exchange Web Services (EWS) | ResolveNames, up to 100 matches | Default personal Contacts folder |
+| Microsoft Graph | Organization name or email prefix | Personal contacts or permitted organization names and email addresses |
+| CardDAV | Filter results after retrieval | Address book at the provided HTTPS collection URL |
 
-1. Choose **Exchange and Office 365 → Work server → Directory**. Enter at least two characters of a colleague’s name, alias or email.
-2. Paste your HTTPS Outlook Web Access (OWA) URL or the Exchange Web Services (EWS) address supplied by IT. The app suggests the EWS address from the webmail host. Check it before entering a password.
-3. Enter the sign-in name your organization requires and choose **Search directory**. Review up to 100 matches. Available details depend on which fields your directory returns. You can filter the results locally by phone number.
-4. Use the add-person icon to review one contact or review the results together. Choose **Names and email addresses only** to omit phone numbers and other fields. Saving makes private copies.
+1. Open **Directory** and select a method. If an account is already connected on Android, try **Android account directory** first. Grant contact read permission and choose the provider. Some accounts offer no directory or allow viewing only. For an Exchange work server, paste the HTTPS webmail URL or the endpoint supplied by IT. Check the displayed destination before entering any credentials. ActiveSync defaults to 14.1 and also offers 12.1 and 16.1. Use the version supported by your provider.
+2. Select **Directory** for an Exchange lookup and enter at least two characters. Select **Personal contacts** to read the default folder. Personal contacts are separate from the company directory. A lookup does not enumerate every employee.
+3. For Microsoft Graph, use the [public client setup guide](docs/ARCHITECTURE.md#microsoft-personal-accounts-outlook-and-exchange-online). Select **Organization** only when authorized to download the directory.
+4. Type or select a category. Choose **Save** for one person or filter the results and confirm **Save new contacts**. You can limit saved fields to names and emails. Existing entries with a matching email or, for entries without an email, a matching name and numbers are skipped within that category.
+5. Find saved contacts under **Spare** using the category chips. **Directory** also provides a shortcut to your most recently saved category. These are local copies.
 
-**Contacts** reads up to 100 entries from the default personal Exchange contacts folder. **Inbox** reads recent messages. The on-premises connector requires an authorized EWS endpoint supporting Exchange 2013 requests and Basic authentication over HTTPS. A working OWA page alone does not establish EWS access. If your workplace requires integrated Windows authentication, a browser-only form or single sign-on, ask IT about supported app access. Do not disable certificate checks.
+### Troubleshooting
 
-### Read email
+Select **Copy connection log** or **Settings → Connection log → Copy**. Entries include the app version, time, method, operation and outcome. New directory attempts also include elapsed time. Inspect the text before sharing. Do not send passwords, raw web requests, cookies or tokens.
 
-* **Google and Yahoo** use secure IMAP with an app password where the provider allows it. **Other** accepts a custom TLS host and port, typically 993.
-* **Outlook, Hotmail and Live** or **Exchange and Office 365 → Microsoft 365** use Microsoft sign-in. You need a registered public client ID with delegated Mail.Read. See the [setup guide](docs/ARCHITECTURE.md#microsoft-personal-accounts-outlook-and-exchange-online).
-* **Download inbox** retrieves up to 20 recent messages as text. Tap a message to read it, save a text file or review the sender as a spare contact. Long messages may be shortened. Attachments are excluded. The app does not send, delete or mark messages as read.
-* Passwords and tokens are used for the current request. Leaving Email clears the in-app message list. Files you save remain in your chosen destination.
+On HTTP 401, check the sign-in methods reported in the log before trying again. A working browser or managed mail app does not guarantee third-party access. The on-premises connectors use Basic authentication over verified HTTPS. They do not support NTLM, integrated Windows authentication, device enrollment or form-based web login. Ask IT for approved access if required. There is no automatic login retry across methods.
 
 ## Bring your contacts
 
@@ -76,9 +88,9 @@ Open **Settings → Import or restore**. Review the list before saving. Likely d
 | Gmail / Google Contacts | Sign in through the browser, export vCard or Google CSV and choose **Open file**. Use desktop view if the export menu is hidden. |
 | Outlook / Exchange Online | Use a registered Microsoft public client ID and approve Contacts.Read in the browser. See the [setup guide](docs/ARCHITECTURE.md#microsoft-personal-accounts-outlook-and-exchange-online). A CSV export also works. |
 | CardDAV | Use the final HTTPS address book URL, username and app password. The server must support address book queries. |
-| Other providers | Open a UTF-8 vCard or supported CSV export. For on-premises Exchange use the Email tab described above. |
+| Other providers | Open a UTF-8 vCard or supported CSV export. For on-premises Exchange use the Directory tab described above. |
 
-Reviewed imports create one-time copies. Changes stay in Spare Contacts. Inbox access is a separate action in Email. For connection failures, **Settings → Connection log** shows a short diagnostic you can share or clear. Never post credentials or address books in a bug report.
+Reviewed imports create one-time copies. Changes stay in Spare Contacts. For connection failures, **Settings → Connection log** shows a short diagnostic you can share or clear. Never post credentials or address books in a bug report.
 
 ## Back up and restore
 
@@ -104,7 +116,7 @@ Use JDK 17, Android SDK Platform 35 and Build Tools 35.0.0. Open the project roo
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-The installable test build is at `app/build/outputs/apk/debug/app-debug.apk`. To distribute your own release, use Android Studio’s **Generate Signed Bundle / APK** with a private signing key you retain for future updates. Do not commit keystores or passwords.
+Add the Gradle flag `-PparallelInstall=true` to produce a separate test installation with the .parallel package suffix. The installable test build is at `app/build/outputs/apk/debug/app-debug.apk`. To distribute your own release, use Android Studio’s **Generate Signed Bundle / APK** with a private signing key you retain for future updates. Do not commit keystores or passwords.
 
 ## Support and credits
 

@@ -408,44 +408,66 @@ fun Dates(vm: Book, people: List<SpareContact>) {
             }
         else {
             item { Section("Upcoming · ${cal.label}") }
-            items(list, key = { it.person.id }) { e ->
-                val b = e.person.birthday!!
-                val date = fromDate(e.date, cal)
-                Surface(
-                    onClick = { vm.selected = e.person.id },
-                    shape = shape,
-                    color =
-                        if (e.days == 0L) colors.tertiaryContainer else colors.surfaceContainerLow,
-                ) {
+            for ((month, events) in list.groupBy { it.monthHeading(cal) }) {
+                item(key = month) {
                     Row(
-                        Modifier.fillMaxWidth().padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Avatar(e.person, if (e.days == 0L) 56.dp else 48.dp, gold = false)
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                e.person.name,
-                                style = type.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                date.label() + if (e.person.id < 0) " · Phone" else "",
-                                style = type.bodyMedium,
-                            )
-                            if (b.year == null)
-                                Text("Based on ${b.type.label}", style = type.bodySmall)
-                            else {
-                                val alt = b.next(vm.today, cal.other)
-                                if (alt != e.date)
-                                    Text(
-                                        "${cal.other.label} anniversary · ${fromDate(alt,cal.other).label()}",
-                                        style = type.bodySmall,
-                                    )
+                        Text(
+                            month,
+                            style = type.titleMedium,
+                            color = colors.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        HorizontalDivider(Modifier.weight(1f))
+                    }
+                }
+                items(events, key = { it.person.id }) { e ->
+                    val b = e.person.birthday!!
+                    val date = fromDate(e.date, cal)
+                    Surface(
+                        onClick = { vm.selected = e.person.id },
+                        shape = shape,
+                        color =
+                            if (e.days == 0L) colors.tertiaryContainer
+                            else colors.surfaceContainerLow,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Avatar(e.person, if (e.days == 0L) 56.dp else 48.dp, gold = false)
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    e.person.name,
+                                    style = type.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    date.label() + if (e.person.id < 0) " · Phone" else "",
+                                    style = type.bodyMedium,
+                                )
+                                Text(
+                                    e.ageLabel(cal),
+                                    style = type.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (b.year == null)
+                                    Text("Based on ${b.type.label}", style = type.bodySmall)
+                                else {
+                                    val alt = b.next(vm.today, cal.other)
+                                    if (alt != e.date)
+                                        Text(
+                                            "${cal.other.label} anniversary · ${fromDate(alt,cal.other).label()}",
+                                            style = type.bodySmall,
+                                        )
+                                }
                             }
+                            Text(e.countdown, style = type.labelLarge)
                         }
-                        Text(e.countdown, style = type.labelLarge)
                     }
                 }
             }

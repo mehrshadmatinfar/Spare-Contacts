@@ -166,10 +166,12 @@ class BirthdayWork(context: Context, params: WorkerParameters) : CoroutineWorker
             val privatePeople = ContactsDatabase.get(c).contacts().all()
             val contacts =
                 if (c.phoneLinked)
-                    privatePeople +
+                    birthdaySources(
+                        privatePeople,
                         runCatching { c.phoneBook() }
                             .getOrDefault(emptyList())
-                            .filter { it.birthDay != null }
+                            .filter { it.birthDay != null },
+                    )
                 else privatePeople
             val today = LocalDate.now()
             val schedules = mutableMapOf<CalendarType, List<Occurrence>>()

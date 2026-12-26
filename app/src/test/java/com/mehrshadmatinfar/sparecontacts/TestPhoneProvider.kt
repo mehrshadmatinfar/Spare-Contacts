@@ -36,9 +36,33 @@ class TestPhoneProvider : ContentProvider() {
     ): MatrixCursor {
         if (uri.lastPathSegment == "photo")
             return MatrixCursor(arrayOf(Photo.PHOTO)).apply { addRow(arrayOf<Any>(bytes)) }
+        if (uri == android.provider.ContactsContract.Directory.CONTENT_URI)
+            return MatrixCursor(requireNotNull(projection)).apply {
+                addRow(arrayOf<Any?>(0, "Local", null, 0))
+                addRow(
+                    arrayOf<Any?>(
+                        3,
+                        "Example",
+                        null,
+                        android.provider.ContactsContract.Directory.EXPORT_SUPPORT_NONE,
+                    )
+                )
+                addRow(
+                    arrayOf<Any?>(
+                        4,
+                        "Team",
+                        null,
+                        android.provider.ContactsContract.Directory.EXPORT_SUPPORT_ANY_ACCOUNT,
+                    )
+                )
+            }
+        if (uri.getQueryParameter("directory") == "4")
+            return MatrixCursor(requireNotNull(projection)).apply {
+                addRow(arrayOf<Any?>("Sample", "sample@example.org"))
+            }
         check(uri == Data.CONTENT_URI)
         return MatrixCursor(requireNotNull(projection)).apply {
-            addRow(arrayOf<Any?>(1, display, Phone.CONTENT_ITEM_TYPE, "123 456", null, null))
+            addRow(arrayOf<Any?>(1, display, Phone.CONTENT_ITEM_TYPE, "123 456", null, null, 33))
             addRow(
                 arrayOf<Any?>(
                     1,
@@ -47,11 +71,20 @@ class TestPhoneProvider : ContentProvider() {
                     "2001-05-03",
                     Event.TYPE_BIRTHDAY,
                     null,
+                    null,
                 )
             )
-            addRow(arrayOf<Any?>(1, display, Nickname.CONTENT_ITEM_TYPE, "Nick", null, null))
+            addRow(arrayOf<Any?>(1, display, Nickname.CONTENT_ITEM_TYPE, "Nick", null, null, 33))
             addRow(
-                arrayOf<Any?>(1, display, Organization.CONTENT_ITEM_TYPE, "Example", null, "Author")
+                arrayOf<Any?>(
+                    1,
+                    display,
+                    Organization.CONTENT_ITEM_TYPE,
+                    "Example",
+                    null,
+                    "Author",
+                    33,
+                )
             )
         }
     }

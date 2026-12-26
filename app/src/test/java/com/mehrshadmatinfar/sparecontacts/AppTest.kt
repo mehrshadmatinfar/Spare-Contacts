@@ -201,21 +201,37 @@ class AppTest {
     @Test
     fun providerChooserAndDirectorySetup() {
         ui.onNodeWithTag("tab-Mail").performClick()
-        ui.onNodeWithText("Set up email").assertIsDisplayed()
-        capture("email")
-        ui.onNodeWithText("Exchange and Office 365").performClick()
-        ui.onNodeWithText("Enter your email address").assertExists()
-        ui.onNode(hasSetTextAction()).performTextInput("sam@example.org")
-        ui.onNodeWithText("Next").performClick()
-        ui.onNodeWithText("OWA or EWS address")
+        ui.onNodeWithText("ActiveSync").assertIsDisplayed()
+        capture("directory")
+        ui.onNodeWithText("ActiveSync").performClick()
+        ui.onNodeWithText("Server or webmail URL")
             .performTextInput("https://work.example.org/owa/#path=/people")
-        ui.onNodeWithText("Connect to https://work.example.org/EWS/Exchange.asmx").assertExists()
+        ui.onNodeWithText("Connect to https://work.example.org/Microsoft-Server-ActiveSync")
+            .assertExists()
+        ui.onNodeWithText("12.1").performClick()
         ui.onNodeWithText("Search directory").assertIsNotEnabled()
-        capture("exchange")
-        ui.onNodeWithText("Inbox").performClick()
-        ui.onNodeWithText("Download inbox").assertIsNotEnabled()
-        ui.onNodeWithText("Close").performClick()
-        ui.onNodeWithText("Set up email").assertExists()
+        ui.onNodeWithText("Personal contacts").performClick()
+        ui.onNodeWithText("Download contacts").assertIsNotEnabled()
+        ui.onNodeWithText("Methods").performClick()
+        ui.onNodeWithText("Exchange Web Services").performClick()
+        ui.onNodeWithText("Server or webmail URL").performTextInput("https://work.example.org/owa/")
+        ui.onNodeWithText("Connect to https://work.example.org/EWS/Exchange.asmx").assertExists()
+        ui.onNodeWithText("Inbox").assertDoesNotExist()
+        capture("ews")
+    }
+
+    @Test
+    fun offlineCategorySkipsRepeatSaves() {
+        val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[Book::class.java] }
+        val row = SpareContact(name = "Sample", email = "example@example.org")
+        ui.runOnIdle { vm.saveDirectory(listOf(row, row), "Team") }
+        ui.waitUntil(10000) { ui.runOnIdle { vm.people.value.size == 1 && !vm.busy } }
+        ui.runOnIdle { vm.saveDirectory(listOf(row.copy(phone = "1234")), "Team") }
+        ui.waitUntil(10000) { ui.runOnIdle { !vm.busy } }
+        ui.runOnIdle { assertEquals("Team", vm.people.value.single().category) }
+        ui.onNodeWithTag("tab-Mail").performClick()
+        ui.onNodeWithText("Team · 1 saved").performClick()
+        ui.onNodeWithText("Sample").assertExists()
     }
 
     @Test

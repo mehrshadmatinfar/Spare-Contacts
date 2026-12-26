@@ -178,6 +178,7 @@ fun SpareContact.roundIcon(context: Context, highlight: Boolean = false): Bitmap
 }
 
 fun Context.phoneBook(): List<SpareContact> {
+    val photos = mutableSetOf<Long>()
     val map = linkedMapOf<Long, SpareContact>()
     val fields =
         arrayOf(
@@ -187,6 +188,7 @@ fun Context.phoneBook(): List<SpareContact> {
             Data.DATA1,
             Data.DATA2,
             Data.DATA4,
+            Data.PHOTO_ID,
         )
     val types =
         arrayOf(
@@ -209,6 +211,7 @@ fun Context.phoneBook(): List<SpareContact> {
         .use { cursor ->
             while (cursor.moveToNext()) {
                 val id = -cursor.getLong(0)
+                if (!cursor.isNull(6) && cursor.getLong(6) > 0) photos.add(id)
                 val value = cursor.getString(3).orEmpty()
                 val old =
                     map.getOrPut(id) {
@@ -235,5 +238,8 @@ fun Context.phoneBook(): List<SpareContact> {
                 }
             }
         }
-    return map.values.mapNotNull { runCatching { it.clean() }.getOrNull() }
+    return consolidatePhone(
+        map.values.mapNotNull { runCatching { it.clean() }.getOrNull() },
+        photos,
+    )
 }

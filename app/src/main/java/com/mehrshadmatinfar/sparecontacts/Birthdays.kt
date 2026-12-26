@@ -168,3 +168,19 @@ fun upcoming(contacts: List<SpareContact>, today: LocalDate, type: CalendarType)
             Occurrence(person, date, ChronoUnit.DAYS.between(today, date))
         }
         .sortedWith(compareBy({ it.date }, { it.person.name.lowercase() }, { it.person.id }))
+
+internal fun Occurrence.ageLabel(type: CalendarType): String {
+    val birth = person.birthday?.convert(type)?.year ?: return "Age unknown"
+    val age = fromDate(date, type).year!! - birth
+    return when {
+        age < 0 -> "Age unknown"
+        days == 0L -> "Turns $age today"
+        age == 0 -> "Birth date"
+        else -> "Age ${age-1} · Turns $age"
+    }
+}
+
+internal fun Occurrence.monthHeading(type: CalendarType): String {
+    val d = fromDate(date, type)
+    return "${type.monthName(d.month)} ${d.year}"
+}

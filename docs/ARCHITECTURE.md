@@ -21,10 +21,12 @@ A system dialer, SMS composer, social app, browser, file provider or share recip
 | Birthdays.kt | Date validation and conversion, annual recurrence and sorting |
 | Reminders.kt | Responsive RemoteViews, WorkManager, notification channels and tap targets |
 | Settings.kt and Imports.kt | Preferences, backups, connection log, import preview and duplicate selection |
+| AccountDirectory.kt | Search Android directory providers and enforce their export policy |
+| ContactMerge.kt | Duplicate filtering, source selection and category matching |
 | PhoneDirectory.kt | Optional phone link, change observation and thumbnail invalidation |
-| MailPage.kt | Setup, inbox, directory results and local message export |
-| Exchange.kt | OWA address handling, EWS directory lookup, contacts and inbox |
-| Mailbox.kt | Microsoft Graph mail, IMAP over TLS and text extraction |
+| MailPage.kt | Contact sources, directory results, category saves and redacted diagnostics |
+| Exchange.kt | OWA address handling, EWS directory lookup and paged personal contacts |
+| Mailbox.kt | Exchange ActiveSync contact commands and bounded WBXML parsing |
 | Providers.kt | Microsoft Graph and HTTPS CardDAV clients |
 | Transfer.kt | Versioned JSON, authenticated backup, basic vCard import and export |
 
@@ -43,23 +45,24 @@ Each calendar registers three providers. The 1 × 1 and 2 × 1 widgets use compa
 ### Microsoft personal accounts, Outlook and Exchange Online
 
 1. Register a public client in [Microsoft Entra](https://entra.microsoft.com/). Select the account types you support. To use both organizational and personal accounts, choose the multitenant option that includes personal Microsoft accounts.
-2. Under Authentication, allow public client flows. Under API permissions, grant delegated Microsoft Graph **Contacts.Read** for contact import or **Mail.Read** for the inbox. Each action requests its own permission. A tenant may require administrator consent or disallow the device code flow.
-3. For contacts open Settings → Import or restore → Outlook. For mail open Email → Outlook. Enter the Application (client) ID. Never enter a client secret.
+2. Under Authentication, allow public client flows. Under API permissions, grant delegated Microsoft Graph **Contacts.Read** for contact import or **User.ReadBasic.All** for organization search and listing. Each action requests its own permission. A tenant may require administrator consent or disallow the device code flow.
+3. Open Directory → Microsoft Graph and select Personal, Search or Organization. Enter the Application (client) ID. Never enter a client secret.
 4. Use the displayed code only on Microsoft’s verification page. Check the app name and permission, approve, then return to the app. Review contacts before importing.
 
-The app stores the public application ID locally. It holds the access token in memory while reading the default contacts folder through [Microsoft Graph](https://learn.microsoft.com/graph/api/user-list-contacts). It checks the origin of pagination links and disables automatic redirects. The contact flow never requests mail access. The inbox flow reads text through the [Graph messages endpoint](https://learn.microsoft.com/graph/api/user-list-messages). Neither flow requests a refresh token. The device authorization protocol is documented [here](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-device-code).
+The app stores the public application ID locally. It holds the access token in memory while reading the default contacts folder through [Microsoft Graph](https://learn.microsoft.com/graph/api/user-list-contacts). It checks the origin of pagination links and disables automatic redirects. Organization access uses the [users endpoint](https://learn.microsoft.com/graph/api/user-list-users) with basic fields only. Search takes the first 100 matches. Full downloads follow pagination with a 100-page limit. No flow requests a refresh token or access to mail. See [device authorization](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-device-code).
+
+### Android account directory
+
+The app requests READ_CONTACTS on demand. It queries the [system directory list](https://developer.android.com/reference/android/provider/ContactsContract.Directory) and excludes local directories. The user selects a provider and initiates a search. Queries go through Android ContactsProvider. Saving is allowed only for a provider advertising EXPORT_SUPPORT_ANY_ACCOUNT. Other results and name-only lookups are view-only. A company-managed profile may restrict access.
+
 ### Exchange work servers
 
 The app discards OWA query strings and fragments. It displays the proposed HTTPS EWS endpoint before sending a request. It supports Basic authentication over verified TLS, disables HTTP redirects, and does not submit or scrape browser forms. Confirm deployment policy with your administrator. An OWA sign-in, IMAP login and EWS access are independent.
 
 * Directory uses [ResolveNames](https://learn.microsoft.com/en-us/exchange/client-developer/web-service-reference/resolvenames-operation) scoped to ActiveDirectory. Multiple matches are expected and returned for review. This is a user-initiated lookup with up to 100 results. Phone availability depends on directory fields and permissions.
-* Personal contacts and inbox use FindItem followed by GetItem on the default contacts or inbox folder, respectively. These requests fetch at most 100 personal contacts or 20 recent messages. The app does not change server data.
-* The XML reader rejects document type and entity declarations. HTTP response reads are capped at 16 MiB. A certificate failure, a redirect to a login page or an authentication challenge may require a different endpoint or authentication policy.
-
-### Reading messages
-
-IMAP uses the Android JavaMail provider over TLS with hostname verification, a read-only inbox and peek mode. Text is preferred over HTML. The app converts HTML to inert text and skips attachments. It limits displayed body text to 65,536 characters and omits oversized IMAP text parts. Exported message files are plain text. The user chooses the destination in Android’s document picker. No mail cache, token or password is written to Room or preferences.
-
+* EWS reads the default Contacts folder with FindItem and GetItem in pages of 100. The XML reader rejects document type and entity declarations.
+* ActiveSync uses a randomly generated installation identifier and an explicit protocol version. It uses [GAL Search](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-ascmd/85214546-10c6-4b9c-8abb-bbf65a385dfa) or FolderSync followed by a read-only Sync for the default contact folder. The client issues no server edits. It stops on provisioning requirements. Server policy can prevent access even if a different client works.
+* HTTP response reads are capped at 16 MiB per request. Contact imports target up to 10,000 contacts. A server may impose smaller limits. CardDAV, Exchange and ActiveSync do not follow redirects with credentials.
 
 ### Google Contacts and other providers
 
@@ -67,7 +70,7 @@ Open Google Contacts in the browser and export the desired entries as vCard. Cho
 
 CardDAV requires the final HTTPS address book collection URL, a username and an app password accepted by the server. The client makes a read-only addressbook-query REPORT. It does not discover collections or follow redirects with credentials. Use only a server you trust. Servers requiring OAuth-only CardDAV may require file export instead.
 
-The log keeps up to 30 recent connection results with time, provider and a predefined diagnostic. It excludes server addresses, tokens, passwords, contact fields and raw responses. Logs leave the device only when shared.
+The log keeps up to 30 recent connection results with time, provider and a predefined diagnostic. It excludes server addresses, tokens, passwords, contact fields and raw responses. Logs can be copied to the clipboard or shared explicitly.
 
 ## File formats
 

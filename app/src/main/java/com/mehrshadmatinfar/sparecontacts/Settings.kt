@@ -241,6 +241,7 @@ fun Settings(vm: Book, people: List<SpareContact>) {
                     ) {
                         Text("Clear")
                     }
+                    TextButton({ ctx.copyLog() }, enabled = log.isNotEmpty()) { Text("Copy") }
                     TextButton({ ctx.shareText(log) }, enabled = log.isNotEmpty()) { Text("Share") }
                 }
             },

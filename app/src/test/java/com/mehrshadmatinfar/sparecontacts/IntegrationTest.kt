@@ -3,8 +3,6 @@ package com.mehrshadmatinfar.sparecontacts
 import androidx.room.Room
 import com.mehrshadmatinfar.sparecontacts.data.*
 import java.io.IOException
-import javax.mail.Session
-import javax.mail.internet.MimeMessage
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -115,57 +113,23 @@ class IntegrationTest {
         for (e in
             listOf(
                 IOException("private@example.org"),
-                javax.mail.AuthenticationFailedException("private@example.org"),
                 IllegalStateException("private@example.org"),
             )) context.record("Test", diagnostic(e))
         assertFalse(context.settings.getString("log", "")!!.contains("private"))
     }
 
     @Test
-    fun inboxParsers() {
-        val data =
-            exchangeMail(
-                    response(
-                        """<t:Message><t:Subject>Test</t:Subject><t:From><t:Mailbox><t:Name>Sam</t:Name><t:EmailAddress>s@example.org</t:EmailAddress></t:Mailbox></t:From><t:Body BodyType="Text">One &amp; two</t:Body></t:Message>"""
-                    )
-                )
-                .single()
-        assertEquals("One & two", data.body)
-        assertEquals("s@example.org", data.email)
-        val graph =
-            graphMail(
-                    """{"value":[{"subject":"Test","from":{"emailAddress":{"name":"Sam","address":"s@example.org"}},"body":{"content":"One & two"}}]}"""
-                )
-                .single()
-        assertEquals(data, graph)
-        assertTrue(graph.asText().contains("One & two"))
-    }
-
-    @Test
-    fun mailRuntimeLoadsAndSkipsAttachments() {
-        val config = imapOptions()
-        assertEquals("true", config.getProperty("mail.imaps.ssl.checkserveridentity"))
-        val session = Session.getInstance(config)
-        assertEquals("imaps", session.getStore("imaps").urlName.protocol)
-        val mail =
-            """MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary=bound
-
---bound
-Content-Type: text/plain
-Content-Disposition: attachment; filename=a.txt
-
-private attachment
---bound
-Content-Type: text/plain
-
-inbox text
---bound--
-"""
-                .replace("\n", "\r\n")
-        assertEquals(
-            "inbox text",
-            MimeMessage(session, mail.byteInputStream()).messageText().trim(),
-        )
+    fun androidLookupRespectsProviderSettings() {
+        val context = RuntimeEnvironment.getApplication()
+        org.robolectric.Robolectric.buildContentProvider(TestPhoneProvider::class.java)
+            .create(android.provider.ContactsContract.AUTHORITY)
+        val sources = context.accountSources()
+        assertEquals(2, sources.size)
+        assertFalse(sources.first().export)
+        assertTrue(sources.last().export)
+        assertThrows(ProviderFailure::class.java) {
+            context.lookup(sources.first().copy(export = true), "Sam", 0)
+        }
+        assertEquals("sample@example.org", context.lookup(sources.last(), "Sam", 0).single().email)
     }
 }

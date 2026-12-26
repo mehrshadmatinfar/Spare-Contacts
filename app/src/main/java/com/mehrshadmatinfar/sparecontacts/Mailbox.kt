@@ -1,143 +1,278 @@
 package com.mehrshadmatinfar.sparecontacts
 
-import android.text.Html
-import java.util.Properties
-import javax.mail.*
-import javax.mail.internet.InternetAddress
+import com.mehrshadmatinfar.sparecontacts.data.SpareContact
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import okhttp3.Request
-import org.json.JSONObject
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 
-internal const val MAIL_LIMIT = 20
-private const val TEXT_LIMIT = 64 * 1024
-
-data class MailItem(
-    val subject: String,
-    val sender: String,
-    val email: String,
-    val received: String,
-    val body: String,
+// Contact-only subset of MS-ASWBXML. High byte is the code page, low byte is the tag.
+internal data class ElementTag(
+    val tag: Int,
+    val text: String = "",
+    val children: List<ElementTag> = emptyList(),
 ) {
-    val title
-        get() = subject.ifBlank { "(No subject)" }
+    fun first(code: Int) = children.firstOrNull { it.tag == code }
 
-    val author
-        get() = sender.ifBlank { email }.ifBlank { "Unknown sender" }
+    fun value(code: Int) = first(code)?.text.orEmpty().trim()
 
-    fun asText() = listOf(title, sender, email, received, "", body).joinToString("\n")
-}
+    fun all(code: Int) = children.filter { it.tag == code }
 
-internal fun String.limitMessage() =
-    if (length <= TEXT_LIMIT) this else take(TEXT_LIMIT) + "\n[Message shortened]"
-
-internal fun graphMail(content: String): List<MailItem> {
-    val items = JSONObject(content).getJSONArray("value")
-    return List(minOf(MAIL_LIMIT, items.length())) { i ->
-        val item = items.getJSONObject(i)
-        val sender = item.optJSONObject("from")?.optJSONObject("emailAddress")
-        MailItem(
-            item.optString("subject"),
-            sender?.optString("name").orEmpty(),
-            sender?.optString("address").orEmpty(),
-            item.optString("receivedDateTime"),
-            item.optJSONObject("body")?.optString("content").orEmpty().limitMessage(),
-        )
-    }
-}
-
-suspend fun microsoftInbox(id: String, show: suspend (DeviceCode?) -> Unit): List<MailItem> {
-    val token = Providers.token(id, "Mail.Read", show)
-    val url =
-        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?\$top=$MAIL_LIMIT&\$select=subject,from,receivedDateTime,body&\$orderby=receivedDateTime%20desc"
-    return graphMail(
-        Providers.request(
-            Request.Builder()
-                .url(url)
-                .header("Authorization", "Bearer $token")
-                .header("Prefer", "outlook.body-content-type=\"text\"")
-                .build()
-        )
-    )
-}
-
-internal fun Part.messageText(depth: Int = 0): String {
-    if (depth > 6 || Part.ATTACHMENT.equals(disposition, true) || fileName != null) return ""
-    if (isMimeType("multipart/*")) {
-        val parts = content as? Multipart ?: return ""
-        val candidates =
-            (0 until minOf(32, parts.count))
-                .map { parts.getBodyPart(it) }
-                .sortedBy { !it.isMimeType("text/plain") }
-        for (part in candidates) {
-            val value = part.messageText(depth + 1)
-            if (value.isNotBlank()) return value
-        }
-        return ""
-    }
-    if (!isMimeType("text/plain") && !isMimeType("text/html")) return ""
-    if (size > 1024 * 1024) return "[Large body omitted]"
-    val text = (content as? String).orEmpty().limitMessage()
-    // Convert to inert text. Never render a WebView or load external resources.
-    return if (isMimeType("text/html")) Html.fromHtml(text, Html.FROM_HTML_MODE_COMPACT).toString()
-    else text
-}
-
-internal fun imapOptions() =
-    Properties().apply {
-        setProperty("mail.imaps.ssl.enable", "true")
-        setProperty("mail.imaps.ssl.checkserveridentity", "true")
-        setProperty("mail.imaps.connectiontimeout", "12000")
-        setProperty("mail.imaps.timeout", "20000")
-        setProperty("mail.imaps.writetimeout", "20000")
-        setProperty("mail.imaps.peek", "true")
-        setProperty("mail.imaps.ssl.protocols", "TLSv1.2")
-    }
-
-suspend fun imapInbox(host: String, port: Int, user: String, password: String): List<MailItem> {
-    require(
-        host.matches(Regex("[A-Za-z0-9.-]{1,253}")) &&
-            port in 1..65535 &&
-            user.isNotBlank() &&
-            password.isNotEmpty()
-    )
-    val store = Session.getInstance(imapOptions()).getStore("imaps")
-    try {
-        store.connect(host, port, user, password)
-        val inbox = store.getFolder("INBOX")
-        inbox.open(Folder.READ_ONLY)
-        try {
-            val total = inbox.messageCount
-            if (total == 0) return emptyList()
-            val batch = inbox.getMessages(maxOf(1, total - MAIL_LIMIT + 1), total)
-            inbox.fetch(
-                batch,
-                FetchProfile().apply {
-                    add(FetchProfile.Item.ENVELOPE)
-                    add(FetchProfile.Item.SIZE)
-                },
+    fun checkStatus(code: Int) {
+        val status =
+            value(code).toIntOrNull()
+                ?: throw ProviderFailure("ActiveSync missing status. Check protocol version.")
+        if (status != 1)
+            throw ProviderFailure(
+                when (status) {
+                    142,
+                    143,
+                    144,
+                    145,
+                    146 ->
+                        "ActiveSync status $status. Device policy or provisioning required. Use the approved client."
+                    else ->
+                        "ActiveSync status $status. Check server policy, selected version and command support."
+                }
             )
-            return batch.reversed().map { message ->
-                currentCoroutineContext().ensureActive()
-                val sender = message.from?.firstOrNull() as? InternetAddress
-                val body =
-                    try {
-                        message.messageText().ifBlank { "[No text content]" }
-                    } catch (_: java.io.UnsupportedEncodingException) {
-                        "[Unsupported text encoding]"
-                    }
-                MailItem(
-                    message.subject.orEmpty(),
-                    sender?.personal.orEmpty(),
-                    sender?.address.orEmpty(),
-                    message.receivedDate?.toInstant()?.toString().orEmpty(),
-                    body,
-                )
-            }
-        } finally {
-            if (inbox.isOpen) inbox.close(false)
+    }
+}
+
+internal fun node(code: Int, vararg items: ElementTag) = ElementTag(code, children = items.toList())
+
+internal fun encodeTags(root: ElementTag): ByteArray {
+    val out = ByteArrayOutputStream()
+    out.write(byteArrayOf(3, 1, 106, 0))
+    var page = 0
+    fun emit(item: ElementTag) {
+        val next = item.tag shr 8
+        if (page != next) {
+            out.write(0)
+            out.write(next)
+            page = next
         }
-    } finally {
-        if (store.isConnected) store.close()
+        val content = item.text.isNotEmpty() || item.children.isNotEmpty()
+        out.write((item.tag and 63) or (if (content) 64 else 0))
+        if (item.text.isNotEmpty()) {
+            require('\u0000' !in item.text)
+            out.write(3)
+            out.write(item.text.toByteArray())
+            out.write(0)
+        }
+        item.children.forEach(::emit)
+        if (content) out.write(1)
+    }
+    emit(root)
+    return out.toByteArray()
+}
+
+internal fun decodeTags(data: ByteArray): ElementTag {
+    var index = 0
+    var page = 0
+    var nodes = 0
+    fun byte(): Int {
+        require(index < data.size)
+        return data[index++].toInt() and 255
+    }
+    fun length(): Int {
+        var n = 0
+        repeat(4) {
+            val b = byte()
+            n = (n shl 7) or (b and 127)
+            if (b < 128) return n
+        }
+        throw ProviderFailure("Invalid ActiveSync length.")
+    }
+    require(byte() == 3 && length() == 1 && length() == 106 && length() == 0)
+    fun token(): Int {
+        var b = byte()
+        while (b == 0) {
+            page = byte()
+            b = byte()
+        }
+        return b
+    }
+    fun read(start: Int, depth: Int): ElementTag {
+        require(depth <= 24 && ++nodes <= 100000 && start in 5..127 && (start and 63) >= 5)
+        val code = page * 256 + (start and 63)
+        if (start and 64 == 0) return ElementTag(code)
+        val children = mutableListOf<ElementTag>()
+        val text = StringBuilder()
+        while (true) {
+            when (val tag = token()) {
+                1 -> return ElementTag(code, text.toString(), children)
+                3 -> {
+                    val from = index
+                    while (byte() != 0) {}
+                    text.append(data.decodeToString(from, index - 1))
+                }
+                195 -> {
+                    val size = length()
+                    require(size <= data.size - index)
+                    index += size
+                } // Ignore opaque data.
+                else -> children += read(tag, depth + 1)
+            }
+        }
+    }
+    val result = read(token(), 0)
+    require(index == data.size)
+    return result
+}
+
+internal fun activeEndpoint(raw: String): HttpUrl {
+    val suffix = "/Microsoft-Server-ActiveSync"
+    val address = raw.substringBefore('?').substringBefore('#').trimEnd('/')
+    val base = if (address.endsWith(suffix, true)) address.dropLast(suffix.length) else raw
+    return exchangeEndpoint(base).newBuilder().encodedPath(suffix).build()
+}
+
+internal fun galRequest(term: String): ElementTag {
+    require(term.trim().length in 2..256)
+    return node(
+        0xf05,
+        node(
+            0xf07,
+            ElementTag(0xf08, "GAL"),
+            ElementTag(0xf09, term.trim()),
+            node(0xf0a, ElementTag(0xf0b, "0-99")),
+        ),
+    )
+}
+
+internal fun galResults(root: ElementTag): List<SpareContact> {
+    require(root.tag == 0xf05)
+    root.checkStatus(0xf0c)
+    val store = requireNotNull(root.first(0xf0d)?.first(0xf07))
+    store.checkStatus(0xf0c)
+    return store.all(0xf0e).mapNotNull { result ->
+        val p = result.first(0xf0f) ?: return@mapNotNull null
+        val email = p.value(0x100f)
+        val name = p.value(0x1005).ifBlank { email }
+        if (name.isBlank()) return@mapNotNull null
+        SpareContact(
+                name = name,
+                email = email,
+                nickname = p.value(0x100a),
+                job = p.value(0x1008),
+                category = "Work",
+                phone = listOf(0x100e, 0x1006, 0x100d).map(p::value).distinct().joinToString("\n"),
+            )
+            .clean()
+    }
+}
+
+internal fun activeContact(p: ElementTag): SpareContact? {
+    val email =
+        listOf(0x11b, 0x11c, 0x11d)
+            .map(p::value)
+            .firstOrNull { it.isNotBlank() }
+            .orEmpty()
+            .substringAfterLast('<')
+            .substringBefore('>')
+    val phones =
+        listOf(0x12b, 0x113, 0x127, 0x10c, 0x120)
+            .map(p::value)
+            .filter { it.isNotBlank() }
+            .distinct()
+    val name =
+        listOf(p.value(0x11f), p.value(0x129))
+            .joinToString(" ")
+            .trim()
+            .ifBlank { p.value(0x11e) }
+            .ifBlank { email }
+            .ifBlank { phones.firstOrNull().orEmpty() }
+    if (name.isEmpty()) return null
+    return SpareContact(
+            name = name,
+            email = email,
+            phone = phones.joinToString("\n"),
+            job = p.value(0x128),
+            nickname = p.value(0x13d),
+            category = "Work",
+        )
+        .withBirthday(parseBirth(p.value(0x108)))
+        .clean()
+}
+
+internal class ActiveContacts(
+    private val url: HttpUrl,
+    private val email: String,
+    private val username: String,
+    private val secret: String,
+    private val device: String,
+    private val version: String,
+) {
+    private suspend fun call(command: String, body: ElementTag): ElementTag {
+        currentCoroutineContext().ensureActive()
+        require(
+            url.isHttps &&
+                version in listOf("14.1", "12.1", "16.1") &&
+                username.isNotBlank() &&
+                ':' !in username &&
+                secret.isNotBlank()
+        )
+        val path =
+            url.newBuilder()
+                .addQueryParameter("Cmd", command)
+                .addQueryParameter("User", email)
+                .addQueryParameter("DeviceId", device)
+                .addQueryParameter("DeviceType", "SpareContacts")
+                .build()
+        val request =
+            Request.Builder()
+                .url(path)
+                .header("Authorization", Credentials.basic(username, secret, Charsets.UTF_8))
+                .header("MS-ASProtocolVersion", version)
+                .header("User-Agent", "SpareContacts/" + BuildConfig.VERSION_NAME)
+                .post(encodeTags(body).toRequestBody("application/vnd.ms-sync.wbxml".toMediaType()))
+                .build()
+        val bytes = Providers.bytes(request)
+        if (bytes.firstOrNull() != 3.toByte())
+            throw ProviderFailure(
+                "Unexpected ActiveSync response to $command. Check endpoint or web sign-in requirements."
+            )
+        return decodeTags(bytes)
+    }
+
+    suspend fun search(term: String) = galResults(call("Search", galRequest(term)))
+
+    suspend fun contacts(): List<SpareContact> {
+        val folders = call("FolderSync", node(0x716, ElementTag(0x712, "0")))
+        folders.checkStatus(0x70c)
+        val folder =
+            folders.first(0x70e)?.all(0x70f)?.firstOrNull { it.value(0x70a) == "9" }?.value(0x708)
+        if (folder.isNullOrBlank())
+            throw ProviderFailure(
+                "ActiveSync has no default Contacts folder. Try Directory search."
+            )
+        val results = linkedMapOf<String, SpareContact>()
+        var key = "0"
+        repeat(202) {
+            val fields = mutableListOf(ElementTag(11, key), ElementTag(18, folder))
+            if (key != "0") {
+                fields += ElementTag(19, "1")
+                fields += ElementTag(21, "50")
+            }
+            val response = call("Sync", node(5, node(28, node(15, *fields.toTypedArray()))))
+            if (response.first(14) != null) response.checkStatus(14)
+            val collection = requireNotNull(response.first(28)?.first(15))
+            collection.checkStatus(14)
+            val initial = key == "0"
+            key = collection.value(11)
+            require(key.isNotBlank() && key != "0")
+            for (change in collection.first(22)?.children.orEmpty()) {
+                val id = change.value(13)
+                if (change.tag == 9) results.remove(id)
+                if (change.tag in 7..8)
+                    change.first(29)?.let { activeContact(it) }?.let { results[id] = it }
+            }
+            if (!initial && collection.first(20) == null) return results.values.toList()
+            if (results.size >= 10000)
+                throw ProviderFailure("Contact import exceeds the 10,000 entry limit.")
+        }
+        throw ProviderFailure("ActiveSync did not finish paging. Try a smaller export.")
     }
 }

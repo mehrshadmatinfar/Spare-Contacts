@@ -55,7 +55,7 @@ internal fun exchangeResponse(xml: String): Element {
             xml.contains("<html", true)
     )
         throw ProviderFailure(
-            "Expected Exchange Web Services. A web login page cannot serve directory or inbox requests."
+            "Expected Exchange Web Services. A web login page cannot serve contact requests."
         )
     val parser =
         DocumentBuilderFactory.newInstance()
@@ -135,18 +135,6 @@ internal fun exchangePeople(root: Element): List<SpareContact> {
         .distinctBy { it.identity() }
 }
 
-internal fun exchangeMail(root: Element) =
-    root.elements("Message").map { row ->
-        val from = row.elements("From").firstOrNull()
-        MailItem(
-            row.value("Subject"),
-            from?.value("Name").orEmpty(),
-            from?.value("EmailAddress").orEmpty(),
-            row.value("DateTimeReceived"),
-            row.value("Body").limitMessage(),
-        )
-    }
-
 class Exchange(private val url: HttpUrl, private val user: String, private val password: String) {
     private fun call(action: String, request: String): Element {
         require(
@@ -178,29 +166,11 @@ class Exchange(private val url: HttpUrl, private val user: String, private val p
         return exchangePeople(call("ResolveNames", xml))
     }
 
-    private suspend fun items(contacts: Boolean): Element? {
-        val folder = if (contacts) "contacts" else "inbox"
-        val limit = if (contacts) 100 else MAIL_LIMIT
-        val sort =
-            if (contacts) ""
-            else
-                """<m:SortOrder><t:FieldOrder Order="Descending"><t:FieldURI FieldURI="item:DateTimeReceived"/></t:FieldOrder></m:SortOrder>"""
-        val search =
-            """<m:FindItem Traversal="Shallow">
- <m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape>
- <m:IndexedPageItemView MaxEntriesReturned="$limit" Offset="0" BasePoint="Beginning"/>
- $sort<m:ParentFolderIds><t:DistinguishedFolderId Id="$folder"/></m:ParentFolderIds></m:FindItem>"""
-        val result = call("FindItem", search)
-        val ids =
-            result
-                .elements(if (contacts) "Contact" else "Message")
-                .map { it.elements("ItemId").first().getAttribute("Id") }
-                .take(limit)
-        if (ids.isEmpty()) return null
-        currentCoroutineContext().ensureActive()
-        val properties =
-            if (contacts)
-                listOf(
+    suspend fun contacts(): List<SpareContact> {
+        val contacts = mutableListOf<SpareContact>()
+        var offset = 0
+        val fields =
+            listOf(
                     "contacts:DisplayName",
                     "contacts:PhoneNumbers",
                     "contacts:EmailAddresses",
@@ -208,18 +178,41 @@ class Exchange(private val url: HttpUrl, private val user: String, private val p
                     "contacts:JobTitle",
                     "contacts:Nickname",
                 )
-            else listOf("item:Subject", "item:DateTimeReceived", "message:From", "item:Body")
-        val fields = properties.joinToString("") { """<t:FieldURI FieldURI="$it"/>""" }
-        val keys = ids.joinToString("") { """<t:ItemId Id="${it.escaped()}"/>""" }
-        return call(
-            "GetItem",
-            """<m:GetItem>
- <m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:BodyType>Text</t:BodyType><t:AdditionalProperties>$fields</t:AdditionalProperties></m:ItemShape>
+                .joinToString("") { """<t:FieldURI FieldURI="$it"/>""" }
+        repeat(200) {
+            currentCoroutineContext().ensureActive()
+            val result =
+                call(
+                    "FindItem",
+                    """<m:FindItem Traversal="Shallow">
+ <m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape>
+ <m:IndexedPageItemView MaxEntriesReturned="100" Offset="$offset" BasePoint="Beginning"/>
+ <m:ParentFolderIds><t:DistinguishedFolderId Id="contacts"/></m:ParentFolderIds></m:FindItem>""",
+                )
+            val folder =
+                result.elements("RootFolder").firstOrNull()
+                    ?: throw ProviderFailure("EWS did not return a contacts folder.")
+            val ids =
+                folder.elements("Contact").map { it.elements("ItemId").first().getAttribute("Id") }
+            if (ids.isNotEmpty()) {
+                currentCoroutineContext().ensureActive()
+                val keys = ids.joinToString("") { """<t:ItemId Id="${it.escaped()}"/>""" }
+                val records =
+                    call(
+                        "GetItem",
+                        """<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape>
+ <t:AdditionalProperties>$fields</t:AdditionalProperties></m:ItemShape>
  <m:ItemIds>$keys</m:ItemIds></m:GetItem>""",
-        )
+                    )
+                contacts += exchangePeople(records)
+            }
+            if (!folder.getAttribute("IncludesLastItemInRange").equals("false", true))
+                return contacts
+            val next = folder.getAttribute("IndexedPagingOffset").toIntOrNull() ?: offset + ids.size
+            if (next <= offset || next >= 10000)
+                throw ProviderFailure("EWS paging stopped. Use a smaller export or search.")
+            offset = next
+        }
+        throw ProviderFailure("Exchange did not finish paging.")
     }
-
-    suspend fun contacts() = items(true)?.let(::exchangePeople).orEmpty()
-
-    suspend fun inbox() = items(false)?.let(::exchangeMail).orEmpty()
 }
