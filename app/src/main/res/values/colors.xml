@@ -1,0 +1,6 @@
+<resources>
+    <color name="surface">#F7F9FF</color>
+    <color name="ink">#162339</color>
+    <color name="blue">#1257B5</color>
+    <bool name="light">true</bool>
+</resources>

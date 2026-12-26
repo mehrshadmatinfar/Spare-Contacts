@@ -1,124 +1,589 @@
 package com.mehrshadmatinfar.sparecontacts
 
+import android.app.Application
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.clickable
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.room.Room
-import com.mehrshadmatinfar.sparecontacts.data.ContactsDatabase
-import com.mehrshadmatinfar.sparecontacts.data.SpareContact
-import kotlinx.coroutines.launch
+import com.mehrshadmatinfar.sparecontacts.data.*
+import java.time.LocalDate
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 
 class MainActivity : ComponentActivity() {
+    private val vm by viewModels<Book>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { SpareContactsApp() }
+        enableEdgeToEdge()
+        if (savedInstanceState == null) vm.route(intent)
+        reschedule()
+        refresh()
+        setContent { App(vm) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        vm.route(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        vm.today = LocalDate.now()
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SpareContactsApp() {
-    val context = LocalContext.current
-    val dao = remember { ContactsDatabase.get(context).contacts() }
-    val contacts by dao.observeAll().collectAsStateWithLifecycle(emptyList())
-    val scope = rememberCoroutineScope()
-    var search by remember { mutableStateOf("") }
-    var showAdd by remember { mutableStateOf(false) }
+enum class Page(val title: String, val icon: ImageVector) {
+    People("Contacts", Icons.Rounded.PeopleAlt),
+    Dates("Birthdays", Icons.Rounded.Cake),
+    Settings("Settings", Icons.Rounded.Settings),
+}
 
-    MaterialTheme(colorScheme = lightColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF2479EB))) {
-        Scaffold(
-            topBar = { TopAppBar(title = { Text("Spare Contacts") }) },
-            floatingActionButton = {
-                FloatingActionButton(onClick = { showAdd = true }) {
-                    Icon(Icons.Default.Add, contentDescription = "Add contact")
-                }
-            }
-        ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
-                OutlinedTextField(
-                    value = search, onValueChange = { search = it },
-                    label = { Text("Search contacts") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(12.dp))
-                val visible = contacts.filter {
-                    it.name.contains(search, ignoreCase = true) ||
-                        it.phone.contains(search) ||
-                        it.category.contains(search, ignoreCase = true)
-                }
-                if (visible.isEmpty()) {
-                    Text("No contacts yet. Tap + to add one.", modifier = Modifier.padding(16.dp))
-                }
-                LazyColumn {
-                    items(visible, key = { it.id }) { contact ->
-                        ListItem(
-                            headlineContent = { Text(contact.name) },
-                            supportingContent = { Text("${contact.category} · ${contact.phone}") },
-                            trailingContent = {
-                                Row {
-                                    IconButton(onClick = { launchUrl(context, "tel:${Uri.encode(contact.phone)}") }) {
-                                        Icon(Icons.Default.Call, contentDescription = "Call")
-                                    }
-                                    IconButton(onClick = { launchUrl(context, "smsto:${Uri.encode(contact.phone)}") }) {
-                                        Icon(Icons.Default.Send, contentDescription = "SMS")
-                                    }
-                                }
-                            }
-                        )
-                        HorizontalDivider()
-                    }
-                }
+enum class Mode {
+    System,
+    Light,
+    Dark,
+}
+
+class Book(private val app: Application) : AndroidViewModel(app) {
+    private val dao = ContactsDatabase.get(app).contacts()
+    val people =
+        dao.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    var page by mutableStateOf(Page.People)
+    var selected by mutableLongStateOf(0L)
+    var draft by mutableStateOf<SpareContact?>(null)
+    var importing by mutableStateOf(false)
+    var preview by mutableStateOf<List<SpareContact>?>(null)
+    var today by mutableStateOf(LocalDate.now())
+    var mode by mutableStateOf(Mode.valueOf(app.settings.getString("mode", "System")!!))
+    var calendar by mutableStateOf(app.calendar)
+    var display by mutableStateOf(calendar)
+    var alerts by mutableStateOf(app.settings.getBoolean("alerts", false))
+    var busy by mutableStateOf(false)
+    var query by mutableStateOf("")
+    var filter by mutableStateOf<String?>(null)
+    var favorites by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+
+    fun route(intent: Intent) {
+        if (intent.action?.startsWith("birthday.") != true) return
+        display = CalendarType.entries.find { it.name == intent.getStringExtra("type") } ?: calendar
+        page = Page.Dates
+        selected = intent.getLongExtra("contact", 0L)
+    }
+
+    fun back() {
+        when {
+            draft != null -> draft = null
+            preview != null -> preview = null
+            importing -> importing = false
+            selected != 0L -> selected = 0L
+            else -> page = Page.People
+        }
+    }
+
+    fun update(mode: Mode = this.mode, type: CalendarType = calendar, reminders: Boolean = alerts) {
+        this.mode = mode
+        if (calendar != type) display = type
+        calendar = type
+        alerts = reminders
+        app.settings
+            .edit()
+            .putString("mode", mode.name)
+            .putString("calendar", type.name)
+            .putBoolean("alerts", alerts)
+            .apply()
+        app.reschedule()
+        app.refresh()
+    }
+
+    fun runTask(failure: String, work: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            try {
+                work()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = failure
+            } finally {
+                busy = false
             }
         }
-        if (showAdd) {
-            var name by remember { mutableStateOf("") }
-            var phone by remember { mutableStateOf("") }
-            var category by remember { mutableStateOf("Other") }
+    }
+
+    fun save(person: SpareContact) =
+        runTask("Couldn’t save. Check field lengths and available space.") {
+            dao.upsert(person.clean())
+            draft = null
+            filter = null
+            query = ""
+            favorites = false
+            app.refresh()
+        }
+
+    fun delete(person: SpareContact) =
+        runTask("Couldn’t delete this contact.") {
+            dao.delete(person.id)
+            selected = 0
+            filter = null
+            app.refresh()
+        }
+
+    fun insert(list: List<SpareContact>) =
+        runTask("The import failed. No changes were made.") {
+            dao.insertAll(list.map { it.clean().copy(id = 0) })
+            preview = null
+            importing = false
+            page = Page.People
+            query = ""
+            filter = null
+            favorites = false
+            app.refresh()
+            app.toast("Imported ${list.size} contacts")
+        }
+
+    fun review(list: List<SpareContact>) {
+        if (list.isEmpty()) error = "No supported contacts were found." else preview = list
+    }
+}
+
+private val light =
+    lightColorScheme(
+        primary = Color(0xff155cc1),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xffd9e7ff),
+        onPrimaryContainer = Color(0xff103c79),
+        background = Color(0xfff5f8ff),
+        surface = Color(0xfff5f8ff),
+        surfaceContainer = Color(0xffebf1fb),
+        surfaceContainerLow = Color.White,
+        surfaceContainerHigh = Color(0xffe4edfb),
+        onSurface = Color(0xff142640),
+        onBackground = Color(0xff142640),
+        onSurfaceVariant = Color(0xff465971),
+        secondaryContainer = Color(0xffd5e6ff),
+        onSecondaryContainer = Color(0xff0a438d),
+        tertiaryContainer = Color(0xffffe59a),
+        onTertiaryContainer = Color(0xff573f00),
+        outlineVariant = Color(0xffccd6e6),
+    )
+private val dark =
+    darkColorScheme(
+        primary = Color(0xffa9cbff),
+        onPrimary = Color(0xff002f66),
+        primaryContainer = Color(0xff194783),
+        onPrimaryContainer = Color(0xffd8e8ff),
+        background = Color(0xff0d1521),
+        surface = Color(0xff0d1521),
+        surfaceContainer = Color(0xff182539),
+        surfaceContainerLow = Color(0xff152133),
+        surfaceContainerHigh = Color(0xff20304a),
+        onSurface = Color(0xffecf3ff),
+        onBackground = Color(0xffecf3ff),
+        onSurfaceVariant = Color(0xffb5c7dd),
+        secondaryContainer = Color(0xff243f67),
+        onSecondaryContainer = Color(0xffddecff),
+        tertiaryContainer = Color(0xff594518),
+        onTertiaryContainer = Color(0xffffe59a),
+        outlineVariant = Color(0xff344760),
+    )
+val colors
+    @Composable get() = MaterialTheme.colorScheme
+val type
+    @Composable get() = MaterialTheme.typography
+val shape = RoundedCornerShape(24.dp)
+
+@Composable
+fun App(vm: Book) {
+    val people by vm.people.collectAsStateWithLifecycle()
+    val night = vm.mode == Mode.Dark || (vm.mode == Mode.System && isSystemInDarkTheme())
+    val activity = androidx.activity.compose.LocalActivity.current as? ComponentActivity
+    LaunchedEffect(night) {
+        val bar = if (night) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0x66111111)
+        activity?.enableEdgeToEdge(bar, bar)
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60000)
+            vm.today = LocalDate.now()
+        }
+    }
+    MaterialTheme(colorScheme = if (night) dark else light) {
+        BackHandler(
+            vm.page != Page.People ||
+                vm.selected != 0L ||
+                vm.draft != null ||
+                vm.importing ||
+                vm.preview != null ||
+                vm.busy
+        ) {
+            if (!vm.busy) vm.back()
+        }
+        Surface(Modifier.fillMaxSize()) {
+            val draft = vm.draft
+            val current = people.find { it.id == vm.selected }
+            val preview = vm.preview
+            when {
+                preview != null -> Preview(vm, preview, people)
+                vm.importing -> Imports(vm)
+                draft != null -> EditPerson(vm, draft, people)
+                current != null -> Details(vm, current)
+                else -> Home(vm, people)
+            }
+            if (vm.busy)
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = .22f)).clickable {},
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+        }
+        vm.error?.let { message ->
             AlertDialog(
-                onDismissRequest = { showAdd = false },
-                title = { Text("New spare contact") },
-                text = {
-                    Column {
-                        OutlinedTextField(name, { name = it }, label = { Text("Name") })
-                        OutlinedTextField(phone, { phone = it }, label = { Text("Phone") })
-                        OutlinedTextField(category, { category = it }, label = { Text("Category") })
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = name.isNotBlank(),
-                        onClick = {
-                            scope.launch { dao.upsert(SpareContact(name = name.trim(), phone = phone.trim(), category = category.trim())) }
-                            showAdd = false
-                        }
-                    ) { Text("Save") }
-                },
-                dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Cancel") } }
+                onDismissRequest = { vm.error = null },
+                title = { Text("Spare Contacts") },
+                text = { Text(message) },
+                confirmButton = { TextButton({ vm.error = null }) { Text("OK") } },
             )
         }
     }
 }
 
-private fun launchUrl(context: android.content.Context, uri: String) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri))
-    try { context.startActivity(intent) }
-    catch (_: android.content.ActivityNotFoundException) {
-        android.widget.Toast.makeText(context, "No compatible application installed", android.widget.Toast.LENGTH_SHORT).show()
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Bar(title: String, back: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+    TopAppBar(
+        title = {
+            Text(
+                title,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        navigationIcon = {
+            if (back != null)
+                IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+            else
+                Image(
+                    painterResource(R.drawable.spare_logo),
+                    null,
+                    Modifier.padding(start = 12.dp, end = 6.dp)
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(11.dp)),
+                )
+        },
+        actions = actions,
+    )
+}
+
+@Composable
+private fun Home(vm: Book, people: List<SpareContact>) {
+    Scaffold(
+        topBar = {
+            Bar(if (vm.page == Page.People) "Spare Contacts" else vm.page.title) {
+                if (vm.page == Page.People)
+                    IconButton({ vm.importing = true }) {
+                        Icon(Icons.Rounded.PersonAddAlt1, "Import contacts", tint = colors.primary)
+                    }
+            }
+        },
+        bottomBar = {
+            NavigationBar {
+                for (p in Page.entries) NavigationBarItem(
+                    vm.page == p,
+                    { vm.page = p },
+                    icon = { Icon(p.icon, null) },
+                    modifier = Modifier.testTag("tab-" + p.name),
+                    label = { Text(p.title) },
+                )
+            }
+        },
+        floatingActionButton = {
+            if (vm.page != Page.Settings)
+                ExtendedFloatingActionButton(
+                    text = { Text("Add contact") },
+                    icon = { Icon(Icons.Rounded.Add, null) },
+                    onClick = {
+                        vm.draft =
+                            SpareContact(
+                                name = "",
+                                category = vm.filter ?: "Other",
+                                birthCalendar = vm.calendar.name,
+                            )
+                    },
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary,
+                )
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+            when (vm.page) {
+                Page.People -> Directory(vm, people)
+                Page.Dates -> Dates(vm, people)
+                Page.Settings -> Settings(vm, people)
+            }
+        }
+    }
+}
+
+@Composable
+fun Avatar(person: SpareContact, size: Dp = 48.dp) {
+    val image by
+        produceState<android.graphics.Bitmap?>(null, person.photo) {
+            value = withContext(Dispatchers.Default) { person.picture(256) }
+        }
+    val gold = person.favorite
+    Box(
+        Modifier.size(size)
+            .clip(CircleShape)
+            .background(if (gold) colors.tertiaryContainer else colors.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bitmap = image
+        if (bitmap != null) Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize())
+        else
+            Text(
+                person.initials().ifBlank { "+" },
+                fontSize = (size.value * .35f).sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (gold) colors.onTertiaryContainer else colors.onPrimaryContainer,
+            )
+    }
+}
+
+@Composable
+fun Section(label: String) {
+    Text(
+        label,
+        style = type.labelLarge,
+        color = colors.primary,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 6.dp, top = 12.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+fun Panel(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(colors.surfaceContainerLow).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = content,
+    )
+}
+
+@Composable
+fun Empty(
+    title: String,
+    text: String,
+    icon: ImageVector,
+    action: String? = null,
+    onClick: () -> Unit = {},
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            icon,
+            null,
+            Modifier.size(72.dp).background(colors.primaryContainer, CircleShape).padding(19.dp),
+            tint = colors.primary,
+        )
+        Text(
+            title,
+            style = type.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text,
+            style = type.bodyMedium,
+            textAlign = TextAlign.Center,
+            color = colors.onSurfaceVariant,
+        )
+        if (action != null) OutlinedButton(onClick) { Text(action) }
+    }
+}
+
+@Composable
+fun Directory(vm: Book, people: List<SpareContact>) {
+    val context = LocalContext.current
+    val categories = remember(people) { people.map { it.category }.distinct().sorted() }
+    val visible =
+        remember(people, vm.query, vm.filter, vm.favorites) {
+            val q = vm.query.trim().latinDigits()
+            people
+                .filter { p ->
+                    (!vm.favorites || p.favorite) &&
+                        (vm.filter == null || vm.filter == p.category) &&
+                        listOf(
+                                p.name,
+                                p.category,
+                                p.phone,
+                                p.email,
+                                p.telegram,
+                                p.instagram,
+                                p.notes,
+                            )
+                            .any { it.latinDigits().contains(q, true) }
+                }
+                .sortedByDescending { it.favorite }
+        }
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 98.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        item {
+            TextField(
+                vm.query,
+                { vm.query = it },
+                Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = CircleShape,
+                placeholder = { Text("Search contacts") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                trailingIcon = {
+                    if (vm.query.isNotEmpty())
+                        IconButton({ vm.query = "" }) { Icon(Icons.Rounded.Close, "Clear") }
+                },
+                colors =
+                    TextFieldDefaults.colors(
+                        focusedContainerColor = colors.surfaceContainerHigh,
+                        unfocusedContainerColor = colors.surfaceContainer,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+            )
+        }
+        if (people.isNotEmpty())
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        FilterChip(
+                            vm.filter == null && !vm.favorites,
+                            {
+                                vm.filter = null
+                                vm.favorites = false
+                            },
+                            { Text("All · ${people.size}") },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            vm.favorites,
+                            {
+                                vm.favorites = !vm.favorites
+                                vm.filter = null
+                            },
+                            { Text("Favorites") },
+                            leadingIcon = { Icon(Icons.Rounded.Star, null, Modifier.size(16.dp)) },
+                        )
+                    }
+                    items(categories) { category ->
+                        FilterChip(
+                            vm.filter == category,
+                            {
+                                vm.filter = category.takeUnless { it == vm.filter }
+                                vm.favorites = false
+                            },
+                            {
+                                Text(
+                                    category,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 180.dp),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        if (people.isEmpty())
+            item {
+                Spacer(Modifier.height(24.dp))
+                Empty(
+                    "Your separate address book",
+                    "Save a barber, a repair shop, or anyone else here. New entries stay out of your phone’s contact list.",
+                    Icons.Rounded.Lock,
+                    "Import contacts",
+                ) {
+                    vm.importing = true
+                }
+            }
+        else if (visible.isEmpty())
+            item {
+                Empty("No matching contacts", "Try another name or category.", Icons.Rounded.Search)
+            }
+        items(visible, key = { it.id }) { p ->
+            Row(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(colors.surfaceContainerLow)
+                    .clickable { vm.selected = p.id }
+                    .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Avatar(p)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(
+                        p.name,
+                        style = type.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        listOf(p.category, p.numbers.firstOrNull() ?: p.email)
+                            .filter(String::isNotBlank)
+                            .joinToString(" · "),
+                        style = type.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (p.favorite)
+                    Icon(
+                        Icons.Rounded.Star,
+                        "Favorite",
+                        Modifier.size(18.dp),
+                        tint = Color(0xffe3a100),
+                    )
+                p.numbers.firstOrNull()?.let { n ->
+                    IconButton({ context.dial(n) }) {
+                        Icon(Icons.Rounded.Call, "Call ${p.name}", tint = colors.primary)
+                    }
+                }
+            }
+        }
     }
 }

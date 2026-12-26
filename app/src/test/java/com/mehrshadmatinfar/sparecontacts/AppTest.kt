@@ -1,0 +1,133 @@
+package com.mehrshadmatinfar.sparecontacts
+
+import android.graphics.Bitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import com.mehrshadmatinfar.sparecontacts.data.*
+import java.io.File
+import java.time.LocalDate
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h880dp-240dpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class AppTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    private fun capture(name: String) {
+        val folder = System.getenv("SPARE_SNAPSHOTS") ?: return
+        ui.waitForIdle()
+        val bmp =
+            ui.runOnIdle {
+                val root = ui.activity.window.decorView
+                Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).also {
+                    root.draw(android.graphics.Canvas(it))
+                }
+            }
+        File(folder, "$name.png").outputStream().use {
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    @Test
+    fun addEditAndDeleteWithoutContactsPermission() {
+        ui.onNodeWithText("Add contact", useUnmergedTree = true).performClick()
+        ui.onNodeWithText("Name").performTextInput("Demo Haircut")
+        ui.onNodeWithText("Phone").performTextInput("+441234567890")
+        ui.onNodeWithText("Save").performClick()
+        ui.waitUntil(15000) { ui.onAllNodesWithText("Demo Haircut").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Demo Haircut").performClick()
+        ui.onNodeWithText("WhatsApp").assertExists()
+        ui.onNodeWithContentDescription("Edit").performClick()
+        ui.onNodeWithText("Demo Haircut").performTextReplacement("Studio")
+        ui.onNodeWithText("Save").performClick()
+        ui.waitUntil(15000) { ui.onAllNodesWithText("Studio").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Delete contact").performScrollTo().performClick()
+        ui.onNodeWithText("Delete").performClick()
+        ui.waitUntil(15000) {
+            ui.onAllNodesWithText("Studio").fetchSemanticsNodes().isEmpty() &&
+                ui.onAllNodesWithTag("tab-People").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun themesAndBirthdays() {
+        val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[Book::class.java] }
+        val today = LocalDate.now()
+        ui.runOnIdle {
+            vm.insert(
+                listOf("Arman", "Mina", "Kian", "Sara").mapIndexed { i, name ->
+                    SpareContact(
+                            name = name,
+                            phone = "+44 7700 90000$i",
+                            category = listOf("Barber", "Work", "Services", "Friends")[i],
+                            favorite = i == 0,
+                        )
+                        .withBirthday(
+                            fromDate(
+                                today.plusDays(i.toLong()).minusYears(20),
+                                CalendarType.GREGORIAN,
+                            )
+                        )
+                }
+            )
+        }
+        ui.waitUntil(15000) { ui.onAllNodesWithText("Arman").fetchSemanticsNodes().isNotEmpty() }
+        capture("contacts")
+        ui.onNodeWithTag("tab-Settings").performClick()
+        ui.onNodeWithText("Dark").performClick()
+        ui.runOnIdle { assertEquals("Dark", ui.activity.settings.getString("mode", "")) }
+        ui.onNodeWithTag("tab-Dates").performClick()
+        ui.onNodeWithText("Today").assertExists()
+        capture("birthdays")
+        ui.onNodeWithText("Jalali").performClick()
+        ui.onNodeWithText("Upcoming · Jalali").assertExists()
+        ui.onNodeWithTag("tab-Settings").performClick()
+        ui.onNodeWithText("Light").performClick()
+        ui.runOnIdle { assertEquals("Light", ui.activity.settings.getString("mode", "")) }
+    }
+
+    @Test
+    fun birthdayTilesInflateOnEachCalendar() {
+        val today = LocalDate.of(2026, 1, 17)
+        val people =
+            (1..8).map { i ->
+                SpareContact(id = i.toLong(), name = "Guest $i")
+                    .withBirthday(Birthday(CalendarType.GREGORIAN, 2000, 1, 16 + i))
+            }
+        ui.runOnIdle {
+            for (calendar in CalendarType.entries) {
+                val events = upcoming(people, today, calendar)
+                for ((width, height, count) in
+                    listOf(Triple(275, 64, 4), Triple(132, 64, 2), Triple(275, 140, 8))) {
+                    val parent = android.widget.FrameLayout(ui.activity)
+                    val widget =
+                        renderWidget(ui.activity, calendar, events, width, height)
+                            .apply(ui.activity, parent)
+                    val top = widget.findViewById<android.widget.LinearLayout>(R.id.top)
+                    val bottom = widget.findViewById<android.widget.LinearLayout>(R.id.bottom)
+                    assertEquals(count, top.childCount + bottom.childCount)
+                    assertEquals(
+                        events.first().person.name,
+                        top.getChildAt(0)
+                            .findViewById<android.widget.TextView>(R.id.name)
+                            .text
+                            .toString(),
+                    )
+                    assertNotNull(
+                        top.getChildAt(0)
+                            .findViewById<android.widget.ImageView>(R.id.photo)
+                            .drawable
+                    )
+                }
+            }
+        }
+    }
+}

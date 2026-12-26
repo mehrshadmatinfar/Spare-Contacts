@@ -1,0 +1,351 @@
+package com.mehrshadmatinfar.sparecontacts
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mehrshadmatinfar.sparecontacts.data.SpareContact
+import kotlinx.coroutines.*
+
+const val PROJECT = "https://github.com/mehrshadmatinfar/Spare-Contacts"
+
+@Composable
+fun Secret(label: String, password: String, change: (String) -> Unit) {
+    OutlinedTextField(
+        password,
+        change,
+        Modifier.fillMaxWidth(),
+        singleLine = true,
+        label = { Text(label) },
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+    )
+}
+
+@Composable
+fun Settings(vm: Book, people: List<SpareContact>) {
+    val ctx = LocalContext.current
+    val permission =
+        rememberLauncherForActivityResult(RequestPermission()) { allowed ->
+            vm.update(reminders = allowed)
+            if (!allowed)
+                vm.error = "Enable notifications in Android settings to get birthday reminders."
+        }
+    var logs by remember { mutableStateOf(false) }
+    var backup by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var encrypted by remember { mutableStateOf(true) }
+    val save =
+        rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
+            if (uri != null) {
+                val secret = password
+                val protect = encrypted
+                if (protect && secret.isEmpty())
+                    vm.error = "The password was cleared. Please start the backup again."
+                else
+                    vm.runTask(
+                        "Couldn’t create a backup. Check storage and the 16 MiB file limit."
+                    ) {
+                        withContext(Dispatchers.IO) {
+                            val bytes = Transfer.export(people, if (protect) secret else "")
+                            requireNotNull(ctx.contentResolver.openOutputStream(uri, "wt")).use {
+                                it.write(bytes)
+                            }
+                        }
+                        ctx.toast("Backup saved")
+                    }
+            }
+            password = ""
+        }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Section("Appearance")
+        Choices(Mode.entries.map { it.name }, vm.mode.ordinal) {
+            vm.update(mode = Mode.entries[it])
+        }
+        Section("Birthdays")
+        Panel {
+            Choices(CalendarType.entries.map { it.label }, vm.calendar.ordinal) {
+                vm.update(type = CalendarType.entries[it])
+            }
+            Text(
+                "Used for new birthdays and reminders. Both widgets work independently.",
+                style = type.bodySmall,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Birthday reminders", style = type.titleMedium)
+                    Text("Once per person after 8 AM local time", style = type.bodySmall)
+                }
+                Switch(
+                    vm.alerts,
+                    { on ->
+                        if (on && Build.VERSION.SDK_INT >= 33)
+                            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        else vm.update(reminders = on)
+                    },
+                )
+            }
+            HorizontalDivider()
+            Text("Home screen widgets", style = type.titleMedium)
+            Text(
+                "Long-press your home screen and open Widgets. Choose Spare Contacts, then Jalali or Miladi. The 4 × 1 layout shows four upcoming birthdays. Photos and names are visible on your home screen.",
+                style = type.bodySmall,
+            )
+        }
+        Section("Your data")
+        Panel {
+            Option(
+                Icons.Rounded.PersonAddAlt1,
+                "Import or restore",
+                "Phone, email providers, VCF, CSV or backup",
+            ) {
+                vm.importing = true
+            }
+            Option(
+                Icons.Rounded.Save,
+                "Back up contacts",
+                "${people.size} contacts · Includes photos and notes",
+            ) {
+                if (people.isEmpty()) vm.error = "Add a contact before making a backup."
+                else {
+                    encrypted = true
+                    password = ""
+                    backup = true
+                }
+            }
+            Option(
+                Icons.AutoMirrored.Rounded.ReceiptLong,
+                "Connection log",
+                "View, share or clear recent results",
+            ) {
+                logs = true
+            }
+        }
+        Section("About")
+        Panel {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Image(
+                    androidx.compose.ui.res.painterResource(R.drawable.spare_logo),
+                    null,
+                    Modifier.size(52.dp),
+                )
+                Column {
+                    Text("Spare Contacts ${BuildConfig.VERSION_NAME}", style = type.titleMedium)
+                    Text("Mehrshad Matinfar")
+                }
+            }
+            Text(
+                "Your contacts stay in this app. Calls, messages, sharing and profile links send the selected details to the app you open.",
+                style = type.bodySmall,
+            )
+            Option(Icons.Rounded.BugReport, "Report a bug", "GitHub Issues") {
+                ctx.open("$PROJECT/issues")
+            }
+            Option(Icons.AutoMirrored.Rounded.Send, "Telegram", "@mehrshadmatinfar") {
+                ctx.open("https://t.me/mehrshadmatinfar")
+            }
+            Option(Icons.Rounded.Code, "View source", "MIT license") { ctx.open(PROJECT) }
+        }
+    }
+    if (backup) {
+        var again by remember { mutableStateOf("") }
+        fun cancel() {
+            password = ""
+            backup = false
+        }
+        AlertDialog(
+            onDismissRequest = { cancel() },
+            title = { Text("Back up contacts") },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(encrypted, { encrypted = it })
+                        Text("Encrypt backup")
+                    }
+                    if (encrypted) {
+                        Secret("Password · 8+ characters", password) { password = it }
+                        Secret("Confirm password", again) { again = it }
+                        Text(
+                            "Keep the password safe. It cannot be recovered.",
+                            style = type.bodySmall,
+                        )
+                    } else
+                        Text(
+                            "Anyone with the JSON file can read your contacts, photos and notes.",
+                            color = colors.error,
+                        )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    {
+                        backup = false
+                        save.launch(
+                            "SpareContacts-${vm.today}." + if (encrypted) "spare" else "json"
+                        )
+                    },
+                    enabled = !encrypted || (password.length >= 8 && password == again),
+                ) {
+                    Text("Choose location")
+                }
+            },
+            dismissButton = { TextButton({ cancel() }) { Text("Cancel") } },
+        )
+    }
+    if (logs) {
+        val log = ctx.settings.getString("log", "").orEmpty()
+        AlertDialog(
+            onDismissRequest = { logs = false },
+            title = { Text("Connection log") },
+            text = {
+                Text(
+                    log.ifBlank { "No entries yet." },
+                    Modifier.verticalScroll(rememberScrollState()),
+                    style = type.bodySmall,
+                )
+            },
+            confirmButton = { TextButton({ logs = false }) { Text("Close") } },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        {
+                            ctx.settings.edit().remove("log").apply()
+                            logs = false
+                        },
+                        enabled = log.isNotEmpty(),
+                    ) {
+                        Text("Clear")
+                    }
+                    TextButton({ ctx.shareText(log) }, enabled = log.isNotEmpty()) { Text("Share") }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+fun Preview(vm: Book, list: List<SpareContact>, existing: List<SpareContact>) {
+    val suggested =
+        remember(list, existing) {
+            val seen = existing.map { it.identity() }.toMutableSet()
+            list.indices.filter { seen.add(list[it].identity()) }.toSet()
+        }
+    var selected by remember(list, suggested) { mutableStateOf(suggested) }
+    var emails by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val filtered =
+        remember(list, query, emails) {
+            list.indices.filter { i ->
+                val p = list[i]
+                (!emails || p.email.isNotBlank()) &&
+                    listOf(p.name, p.phone, p.email).any { it.contains(query, true) }
+            }
+        }
+    Scaffold(
+        topBar = { Bar("Review import", vm::back) },
+        bottomBar = {
+            Button(
+                {
+                    vm.insert(
+                        selected.sorted().map { i ->
+                            list[i].let { p ->
+                                if (emails) SpareContact(name = p.name, email = p.email) else p
+                            }
+                        }
+                    )
+                },
+                Modifier.navigationBarsPadding().fillMaxWidth().padding(16.dp),
+                enabled = selected.isNotEmpty(),
+            ) {
+                Text("Import ${selected.size} contacts")
+            }
+        },
+    ) { pad ->
+        LazyColumn(Modifier.fillMaxSize().padding(pad).padding(horizontal = 16.dp)) {
+            item {
+                Text(
+                    "Adds private copies. Likely duplicates are unchecked. Existing records stay unchanged.",
+                    style = type.bodySmall,
+                )
+                Field("Search", query) { query = it }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        emails,
+                        { v ->
+                            emails = v
+                            selected =
+                                suggested.filter { !v || list[it].email.isNotBlank() }.toSet()
+                        },
+                    )
+                    Text("Names and email addresses only", style = type.bodyMedium)
+                }
+                Row {
+                    TextButton({ selected = selected + filtered }) { Text("Select shown") }
+                    TextButton({ selected = emptySet() }) { Text("Clear all") }
+                }
+            }
+            items(filtered, key = { it }) { i ->
+                val p = list[i]
+                Row(
+                    Modifier.fillMaxWidth()
+                        .toggleable(i in selected) {
+                            selected = if (it) selected + i else selected - i
+                        }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(i in selected, null)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(p.name, style = type.titleMedium)
+                        Text(
+                            if (emails) p.email
+                            else
+                                listOfNotNull(
+                                        p.phone.replace("\n", ", "),
+                                        p.email,
+                                        p.birthday?.label(),
+                                    )
+                                    .filter(String::isNotBlank)
+                                    .joinToString(" · "),
+                            style = type.bodySmall,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (i !in suggested)
+                            Text(
+                                "Possible duplicate",
+                                color = colors.primary,
+                                style = type.labelSmall,
+                            )
+                    }
+                }
+            }
+        }
+    }
+}

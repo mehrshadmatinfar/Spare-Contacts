@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Spare Contacts</string>
+    <string name="jalali_widget">Birthdays · Jalali</string>
+    <string name="miladi_widget">Birthdays · Miladi</string>
+    <string name="widget_description">Upcoming birthdays with photos. Resize for more or fewer contacts.</string>
+    <string name="empty">Add a birthday in Spare Contacts</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/surface</item>
+        <item name="android:windowLightStatusBar">@bool/light</item>
+        <item name="android:colorAccent">#1664CB</item>
+    </style>
+</resources>

@@ -3,8 +3,8 @@ package com.mehrshadmatinfar.sparecontacts.data
 import androidx.room.*
 
 /**
- * Contacts remain exclusively in this private Room database.
- * Never insert into ContactsContract or use a system contact sync adapter.
+ * Contacts remain exclusively in this private Room database. Never insert into ContactsContract or
+ * use a system contact sync adapter.
  */
 @Entity(tableName = "spare_contacts")
 data class SpareContact(
@@ -15,12 +15,14 @@ data class SpareContact(
     val notes: String = "",
     val instagram: String = "",
     val telegram: String = "",
-    val photoUri: String? = null,
+    // Kept in the original column to preserve v1 data. New photos are bounded JPEGs.
+    @ColumnInfo(name = "photoUri") val photo: String? = null,
+    @ColumnInfo(defaultValue = "''") val email: String = "",
     val birthYear: Int? = null,
     val birthMonth: Int? = null,
     val birthDay: Int? = null,
     val birthCalendar: String = "GREGORIAN",
-    val favorite: Boolean = false
+    val favorite: Boolean = false,
 )
 
 @Dao
@@ -28,25 +30,45 @@ interface ContactDao {
     @Query("SELECT * FROM spare_contacts ORDER BY name COLLATE NOCASE ASC")
     fun observeAll(): kotlinx.coroutines.flow.Flow<List<SpareContact>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(contact: SpareContact): Long
+    @Query("SELECT * FROM spare_contacts ORDER BY name COLLATE NOCASE ASC")
+    suspend fun all(): List<SpareContact>
 
-    @Query("DELETE FROM spare_contacts WHERE id = :id")
-    suspend fun delete(id: Long)
+    @Insert suspend fun insertAll(people: List<SpareContact>)
+
+    @Upsert suspend fun upsert(contact: SpareContact): Long
+
+    @Query("DELETE FROM spare_contacts WHERE id = :id") suspend fun delete(id: Long)
 }
 
-@Database(entities = [SpareContact::class], version = 1, exportSchema = false)
+@Database(entities = [SpareContact::class], version = 2, exportSchema = false)
 abstract class ContactsDatabase : RoomDatabase() {
     abstract fun contacts(): ContactDao
 
     companion object {
         @Volatile private var instance: ContactsDatabase? = null
+
         fun get(context: android.content.Context): ContactsDatabase =
-            instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    ContactsDatabase::class.java, "spare_contacts.db"
-                ).build().also { instance = it }
-            }
+            instance
+                ?: synchronized(this) {
+                    instance
+                        ?: Room.databaseBuilder(
+                                context.applicationContext,
+                                ContactsDatabase::class.java,
+                                "spare_contacts.db",
+                            )
+                            .addMigrations(
+                                object : androidx.room.migration.Migration(1, 2) {
+                                    override fun migrate(
+                                        db: androidx.sqlite.db.SupportSQLiteDatabase
+                                    ) {
+                                        db.execSQL(
+                                            "ALTER TABLE spare_contacts ADD COLUMN email TEXT NOT NULL DEFAULT ''"
+                                        )
+                                    }
+                                }
+                            )
+                            .build()
+                            .also { instance = it }
+                }
     }
 }
