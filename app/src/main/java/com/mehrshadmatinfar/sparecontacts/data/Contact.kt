@@ -25,6 +25,7 @@ data class SpareContact(
     val favorite: Boolean = false,
     @ColumnInfo(defaultValue = "''") val nickname: String = "",
     @ColumnInfo(defaultValue = "''") val job: String = "",
+    @ColumnInfo(defaultValue = "0") val company: Boolean = false,
 )
 
 @Dao
@@ -42,7 +43,7 @@ interface ContactDao {
     @Query("DELETE FROM spare_contacts WHERE id = :id") suspend fun delete(id: Long)
 }
 
-@Database(entities = [SpareContact::class], version = 3, exportSchema = false)
+@Database(entities = [SpareContact::class], version = 4, exportSchema = false)
 abstract class ContactsDatabase : RoomDatabase() {
     abstract fun contacts(): ContactDao
 
@@ -54,6 +55,14 @@ abstract class ContactsDatabase : RoomDatabase() {
                         "ALTER TABLE spare_contacts ADD COLUMN nickname TEXT NOT NULL DEFAULT ''"
                     )
                     db.execSQL("ALTER TABLE spare_contacts ADD COLUMN job TEXT NOT NULL DEFAULT ''")
+                }
+            }
+        internal val companyMigration =
+            object : androidx.room.migration.Migration(3, 4) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "ALTER TABLE spare_contacts ADD COLUMN company INTEGER NOT NULL DEFAULT 0"
+                    )
                 }
             }
         @Volatile private var instance: ContactsDatabase? = null
@@ -78,6 +87,7 @@ abstract class ContactsDatabase : RoomDatabase() {
                                     }
                                 },
                                 fieldsMigration,
+                                companyMigration,
                             )
                             .build()
                             .also { instance = it }

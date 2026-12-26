@@ -166,7 +166,10 @@ internal fun AccountDirectory(vm: Book, saved: List<SpareContact>, exit: () -> U
                     Text("Saving is unavailable for restricted directories or name-only searches.")
                     for (p in list) Panel {
                         Text(p.name)
-                        if (mode != 2) Text(p.email.ifBlank { p.phone })
+                        if (mode != 2) {
+                            if (p.email.isNotBlank()) Text(p.email)
+                            DialNumbers(p)
+                        }
                     }
                 }
         } else

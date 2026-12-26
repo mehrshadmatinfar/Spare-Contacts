@@ -50,7 +50,8 @@ private fun Context.deviceId(): String {
 @Composable
 fun MailPage(vm: Book) {
     val ctx = LocalContext.current
-    val saved by vm.people.collectAsStateWithLifecycle()
+    val all by vm.people.collectAsStateWithLifecycle()
+    val saved = remember(all) { all.filter { it.company } }
     var method by remember { mutableStateOf<Method?>(null) }
     var accounts by remember { mutableStateOf(false) }
     if (accounts) {
@@ -65,14 +66,19 @@ fun MailPage(vm: Book) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Directory", style = type.headlineLarge)
+            Panel {
+                Option(
+                    Icons.Rounded.Business,
+                    "Company contacts",
+                    "${saved.size} saved · Browse offline",
+                ) {
+                    vm.companyDirectory(true)
+                }
+            }
             val count = saved.count { it.category.equals(last, true) }
             if (count > 0)
                 Panel {
-                    Option(
-                        Icons.Rounded.Folder,
-                        "$last · $count saved",
-                        "Available offline in Spare",
-                    ) {
+                    Option(Icons.Rounded.Folder, "$last · $count saved", "View company category") {
                         vm.openCategory(saved.first { it.category.equals(last, true) }.category)
                     }
                 }
@@ -121,10 +127,7 @@ fun MailPage(vm: Book) {
 }
 
 private fun Book.openCategory(value: String) {
-    query = ""
-    favorites = false
-    filter = value
-    page = Page.People
+    companyDirectory(true, value)
 }
 
 @Composable
@@ -167,6 +170,42 @@ private fun ConnectDirectory(
     var category by remember {
         mutableStateOf(ctx.settings.getString("lastCategory", "Work") ?: "Work")
     }
+    val vault = remember { CompanyVault(ctx, method.name) }
+    var stored by remember { mutableStateOf<CompanyAccount?>(null) }
+    var rememberLogin by remember { mutableStateOf(false) }
+    var unavailable by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(!graph) }
+    LaunchedEffect(method) {
+        if (!graph) {
+            val loaded = withContext(Dispatchers.IO) { runCatching { vault.load() } }
+            unavailable = loaded.isFailure
+            loaded.getOrNull()?.let {
+                server = it.endpoint
+                email = it.email
+                login = it.login
+                version = versions.indexOf(it.protocol).coerceAtLeast(0)
+                stored = it
+            }
+            loading = false
+        }
+    }
+    fun forget() {
+        loading = true
+        scope.launch {
+            val removed = withContext(Dispatchers.IO) { runCatching { vault.forget() }.isSuccess }
+            stored = null
+            secret = ""
+            server = ""
+            email = ""
+            login = ""
+            rememberLogin = false
+            unavailable = !removed
+            status =
+                if (removed) "Account forgotten. Saved contacts are unchanged."
+                else "Could not remove the account key. Try again."
+            loading = false
+        }
+    }
     val endpoint =
         remember(server) {
             runCatching {
@@ -199,7 +238,9 @@ private fun ConnectDirectory(
     BackHandler { back() }
     fun connect() {
         if (job != null) return
-        val password = secret
+        val savedAccount = stored
+        if (savedAccount != null && savedAccount.endpoint != endpoint?.toString()) return
+        val password = savedAccount?.password ?: secret
         secret = ""
         val op =
             when {
@@ -258,6 +299,34 @@ private fun ConnectDirectory(
                                     )
                             }.distinctBy { it.saveKey() }
                         }
+                    if (
+                        !graph &&
+                            (rememberLogin ||
+                                (active &&
+                                    savedAccount != null &&
+                                    savedAccount.protocol != protocol))
+                    ) {
+                        val account =
+                            CompanyAccount(
+                                requireNotNull(endpoint).toString(),
+                                address,
+                                login.trim(),
+                                password,
+                                protocol,
+                            )
+                        val ok =
+                            withContext(Dispatchers.IO) {
+                                runCatching { vault.save(account) }.isSuccess
+                            }
+                        if (ok) {
+                            stored = account
+                            rememberLogin = false
+                            ctx.toast("Account saved on this device")
+                        } else {
+                            vm.error =
+                                "Connected, but secure storage was unavailable. The new login was not saved."
+                        }
+                    }
                     results = list
                     status = "Received ${list.size} contacts"
                     record(status)
@@ -278,7 +347,7 @@ private fun ConnectDirectory(
             if (graph) clientId.isNotBlank()
             else
                 endpoint != null &&
-                    secret.isNotBlank() &&
+                    (stored != null || secret.isNotBlank()) &&
                     (email.isNotBlank() || login.isNotBlank()) &&
                     (!active || '@' in email)
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -297,6 +366,7 @@ private fun ConnectDirectory(
         }
         val rows = results
         when {
+            loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
             job != null ->
                 Column(
                     Modifier.verticalScroll(rememberScrollState()),
@@ -360,6 +430,19 @@ private fun ConnectDirectory(
                         TextButton({ ctx.open("$PROJECT/blob/main/docs/ARCHITECTURE.md") }) {
                             Text("Registration guide")
                         }
+                    } else if (stored != null || unavailable) {
+                        Panel {
+                            Text(
+                                if (unavailable) "Saved account unavailable"
+                                else "Saved company account",
+                                style = type.titleMedium,
+                            )
+                            stored?.let {
+                                Text(it.login.ifBlank { it.email })
+                                Text(it.endpoint, style = type.bodySmall)
+                            }
+                            TextButton(::forget) { Text("Forget account") }
+                        }
                     } else {
                         Field(
                             if (dav) "HTTPS collection URL" else "Server or webmail URL",
@@ -385,8 +468,12 @@ private fun ConnectDirectory(
                             login = it
                         }
                         Secret(if (dav) "App password" else "Password", secret) { secret = it }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(rememberLogin, { rememberLogin = it })
+                            Text("Remember this account on this device")
+                        }
                         Text(
-                            "Uses Basic authentication over HTTPS. Passwords are cleared on submission. Managed devices or single sign-on may require an approved client.",
+                            "After a successful connection, the optional saved login is encrypted for this server. Anyone using the unlocked app can use it. Use only if your organization permits it.",
                             style = type.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
@@ -435,7 +522,8 @@ internal fun Results(
     if (rows.isEmpty()) {
         Empty(
             "No contacts found",
-            "Try a different search or contact source.",
+            if (search) "Try a different name or email."
+            else "This address book returned no contacts. For coworkers, use Directory search.",
             Icons.Rounded.Search,
             "Back",
             back,
@@ -446,7 +534,7 @@ internal fun Results(
         item {
             Text("${rows.size} contacts", style = type.headlineSmall)
             if (search && rows.size == 100) Text("Narrow your search for more precise results.")
-            Field("Save to category", category) { change(it) }
+            Field("Company category", category) { change(it) }
             val categories = remember(saved) { saved.map { it.category }.distinct().sorted() }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(categories) { value ->
@@ -488,13 +576,9 @@ internal fun Results(
                             Text("Save")
                         }
                 }
-                SelectionContainer {
-                    Text(
-                        if (onlyEmails) p.email
-                        else listOf(p.email, p.phone).filter { it.isNotBlank() }.joinToString("\n"),
-                        color = colors.onSurfaceVariant,
-                    )
-                }
+                if (p.email.isNotBlank())
+                    SelectionContainer { Text(p.email, color = colors.onSurfaceVariant) }
+                if (!onlyEmails) DialNumbers(p)
             }
         }
     }
@@ -504,7 +588,7 @@ internal fun Results(
             title = { Text("Save to $group?") },
             text = {
                 Text(
-                    "Add ${fresh.size} contacts to Spare for offline access. Existing contacts stay unchanged."
+                    "Add ${fresh.size} contacts to Company for offline access. Existing contacts stay unchanged."
                 )
             },
             confirmButton = {
@@ -517,4 +601,16 @@ internal fun Results(
             },
             dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
         )
+}
+
+@Composable
+internal fun DialNumbers(person: SpareContact) {
+    val ctx = LocalContext.current
+    for (number in person.numbers) {
+        FilledTonalButton({ ctx.dial(number) }) {
+            Icon(Icons.Rounded.Call, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Call $number")
+        }
+    }
 }

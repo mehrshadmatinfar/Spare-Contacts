@@ -2,7 +2,7 @@
   <img src="app/src/main/res/drawable-nodpi/spare_logo.webp" width="104" alt="Spare Contacts logo">
   <h1>Spare Contacts</h1>
   <p>A separate Android address book for the numbers you want to keep out of your phone’s contacts.</p>
-  <p><strong>1.0.2</strong> · Android 8.0+ · Kotlin · Jetpack Compose · Material 3</p>
+  <p><strong>1.0.3</strong> · Android 8.0+ · Kotlin · Jetpack Compose · Material 3</p>
   <p><a href="#get-started">Get started</a> · <a href="#birthdays-and-widgets">Birthdays</a> · <a href="#directory">Directory</a> · <a href="#bring-your-contacts">Import</a> · <a href="#build-and-test">Build</a> · <a href="https://github.com/mehrshadmatinfar/Spare-Contacts/issues">Report a bug</a></p>
 </div>
 
@@ -17,12 +17,16 @@ You can use the local address book without signing in or granting contact access
 | Spare | Search private contacts and add numbers, nicknames and jobs |
 | Phone | Link or disconnect your read-only Android address book |
 | Birthdays | Compare upcoming Jalali and Miladi anniversaries |
-| Directory | Search work contacts, download supported address books and save selected results by category |
+| Directory | Search work contacts, download supported address books and call directly or save in Company contacts |
 | Settings | Choose a theme, set reminders, back up contacts and check connection errors |
 
-## Moving from 1.0.1
+## Updating to 1.0.3
 
-If your test APK is labeled **Spare Contacts 1.0.2**, it uses a separate package so you can keep both versions installed. First use **Settings → Back up contacts** in the old app. Open **Settings → Import or restore → Open file** in 1.0.2 and review your backup. Verify the count, photos and birthdays before removing any older installation. Link Phone again and add the new widgets. Enable reminders in only one installation to avoid repeated alerts.
+For the 1.0.2 test installation, back up your contacts and install the matching 1.0.3 APK over it. Keep the existing installation. Android requires the same package and signing certificate. Earlier saves stay in Spare because 1.0.2 did not track their source. To move one, open its profile and select **Edit → Address book → Company → Save**. You can also move it back.
+
+### Moving from 1.0.1
+
+If your test APK is labeled **Spare Contacts 1.0.3**, it uses a separate package so you can keep both versions installed. First use **Settings → Back up contacts** in the old app. Open **Settings → Import or restore → Open file** in 1.0.3 and review your backup. Verify the count, photos and birthdays before removing any older installation. Link Phone again and add the new widgets. Enable reminders in only one installation to avoid repeated alerts.
 
 ## Get started
 
@@ -39,9 +43,11 @@ Open **Phone → Link phone contacts** to grant read access. The Phone tab shows
 
 **Numbers & birthdays** is the default Phone filter. Choose **All contacts** to include email-only and photo-only entries. Name-only placeholders are skipped. The phone list combines compatible records with the same name and matching phone, email or birthday when possible. It prefers a photo-bearing record. Phone records and existing private copies remain unchanged.
 
-**Spare** holds your private entries. **Birthdays** combines both sources and labels phone entries. Backups only include Spare. If you imported phone contacts with 1.0.0, those copies remain private records. Review them before deleting any duplicates.
+**Spare** holds your private entries. **Birthdays** combines Spare, Company and linked phone contacts. Backups include both local address books and exclude linked phone entries. If you imported phone contacts with 1.0.0, those copies remain private records. Review them before deleting any duplicates.
 
 ## Birthdays and widgets
+
+The birthday list and each profile show the Persian animal year and month sign, for example **سال مار 🐍 · برج عقرب ♏**. The app uses the original Solar Hijri birth date, with the animal changing at Nowruz. A yearless Jalali birthday still shows the month sign. Add the year to a Miladi date to determine its Jalali equivalent.
 
 Birthdays are grouped by the month and year of their next occurrence in the selected calendar. When a birth year is known, each row shows the current age and the age at the next birthday. On the birthday, the app shows the age reached today.
 
@@ -51,12 +57,13 @@ The two calendars can place the same anniversary on different days. For someone 
 
 * **Home screen** — Long-press an empty area, select Widgets and find Spare Contacts. Add the Jalali widget, the Miladi widget or both. Each sorts birthdays independently.
 * **1 × 1 and 2 × 1** — See the next birthday or the next two birthdays. Tap a photo or name to open the profile.
-* **4 × 1** — Four rows show a photo or initials, month/day, name, days remaining and the age the person will turn if the year is known. Today’s birthdays appear larger with a confetti background. Make it taller to see up to eight people. The available space depends on your launcher.
+* **4 × 1** — Four rows show a photo or fallback avatar, month/day, name, days remaining and the age the person will turn if the year is known. Today’s birthdays appear larger with a confetti background. Make it taller to see up to eight people. The available space depends on your launcher.
+* **Widget appearance** — In **Settings → Home screen widgets**, switch the 4 × 1 layout from List to Portraits for four side-by-side photos. Choose Faces or Initials for missing pictures in all sizes.
 * **Reminders** — Choose a calendar in Settings and enable birthday reminders. Android 13+ asks for notification permission. The app checks after 8 AM local time. Android may defer background work. Each alert uses the person’s photo or initials.
 
 ## Directory
 
-Version 1.0.2 focuses on contact data. It has no inbox or mail-reading permissions. Choose a method approved by your organization. The app only connects when you press the action button and never adds an Android account.
+Version 1.0.3 focuses on contact data. It has no inbox or mail-reading permissions. Choose a method approved by your organization. The app only connects when you press the action button and never adds an Android account.
 
 | Method | Search | Download |
 | --- | --- | --- |
@@ -69,10 +76,18 @@ Version 1.0.2 focuses on contact data. It has no inbox or mail-reading permissio
 1. Open **Directory** and select a method. If an account is already connected on Android, try **Android account directory** first. Grant contact read permission and choose the provider. Some accounts offer no directory or allow viewing only. For an Exchange work server, paste the HTTPS webmail URL or the endpoint supplied by IT. Check the displayed destination before entering any credentials. ActiveSync defaults to 14.1 and also offers 12.1 and 16.1. Use the version supported by your provider.
 2. Select **Directory** for an Exchange lookup and enter at least two characters. Select **Personal contacts** to read the default folder. Personal contacts are separate from the company directory. A lookup does not enumerate every employee.
 3. For Microsoft Graph, use the [public client setup guide](docs/ARCHITECTURE.md#microsoft-personal-accounts-outlook-and-exchange-online). Select **Organization** only when authorized to download the directory.
-4. Type or select a category. Choose **Save** for one person or filter the results and confirm **Save new contacts**. You can limit saved fields to names and emails. Existing entries with a matching email or, for entries without an email, a matching name and numbers are skipped within that category.
-5. Find saved contacts under **Spare** using the category chips. **Directory** also provides a shortcut to your most recently saved category. These are local copies.
+4. Tap **Call** beside any available number to open the dialer without saving. To keep someone offline, type or select a company category. Choose **Save** for one person or filter the results and confirm **Save new contacts**. You can limit saved fields to names and emails. Existing entries with a matching email or, for entries without an email, a matching name and numbers are skipped within that category.
+5. Find saved contacts under **Directory → Company contacts** using the category chips. A private entry with the same email is independent. **Directory** also provides a shortcut to your most recently saved category. These are local copies.
+
+### Remember a work account
+
+For **ActiveSync**, **Exchange Web Services** or **CardDAV** in Directory, confirm the HTTPS destination and select **Remember this account on this device** before connecting. On success the app encrypts the server, login, password, work email and protocol on the device. One account per method can be saved. Anyone using the unlocked app can search with that account. Only enable this if your organization permits it.
+
+Reopen the same method to search again. Select **Forget account** to remove the login or change servers. Saved company contacts remain available. No passwords or tokens are included in backups or logs. Microsoft Graph uses a separate sign-in flow.
 
 ### Troubleshooting
+
+If a directory lookup works, use that method for coworkers. The default personal folder may be empty. An empty HTTP 200 after sync initialization now finishes the import. Other unexpected responses show the stage, HTTP status, content type category and byte count when available.
 
 Select **Copy connection log** or **Settings → Connection log → Copy**. Entries include the app version, time, method, operation and outcome. New directory attempts also include elapsed time. Inspect the text before sharing. Do not send passwords, raw web requests, cookies or tokens.
 
@@ -96,7 +111,7 @@ Reviewed imports create one-time copies. Changes stay in Spare Contacts. For con
 
 Use **Settings → Back up contacts** and choose a destination. Encryption is selected by default. Store the password safely. There is no password recovery. Plain JSON is readable by anyone who has the file.
 
-Restore with **Import or restore → Open file**. Review the entries and select **Import**. Backups include private contact photos, nicknames, jobs, categories, favorites and notes. Linked phone entries and mail are excluded. Device settings and logs stay separate. Files are limited to 16 MiB. Back up before uninstalling, clearing app storage or changing signing certificates.
+Restore with **Import or restore → Open file**. Review the entries and select **Import**. Backups include the address book of each contact, photos, nicknames, jobs, categories, favorites and notes. Linked phone entries and mail are excluded. Device settings and logs stay separate. Files are limited to 16 MiB. Back up before uninstalling, clearing app storage or changing signing certificates.
 
 Read [Architecture and privacy](docs/ARCHITECTURE.md) for permission boundaries, file formats, provider setup and calendar behavior.
 

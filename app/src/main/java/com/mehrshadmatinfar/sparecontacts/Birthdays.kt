@@ -184,3 +184,42 @@ internal fun Occurrence.monthHeading(type: CalendarType): String {
     val d = fromDate(date, type)
     return "${type.monthName(d.month)} ${d.year}"
 }
+
+// Traditional Solar Hijri animal cycle. The year changes at Nowruz.
+private val solarAnimals =
+    listOf(
+        "موش 🐭",
+        "گاو 🐂",
+        "ببر 🐅",
+        "خرگوش 🐇",
+        "اژدها 🐉",
+        "مار 🐍",
+        "اسب 🐎",
+        "گوسفند 🐑",
+        "میمون 🐒",
+        "خروس 🐓",
+        "سگ 🐕",
+        "خوک 🐖",
+    )
+private val solarSigns =
+    listOf(
+        "حمل ♈",
+        "ثور ♉",
+        "جوزا ♊",
+        "سرطان ♋",
+        "اسد ♌",
+        "سنبله ♍",
+        "میزان ♎",
+        "عقرب ♏",
+        "قوس ♐",
+        "جدی ♑",
+        "دلو ♒",
+        "حوت ♓",
+    )
+
+fun Birthday.persianSigns(): String {
+    val birth = convert(CalendarType.JALALI) ?: return "برای تعیین برج، سال تولد را وارد کنید"
+    val month = "برج ${solarSigns[birth.month-1]}"
+    val year = birth.year ?: return month
+    return "سال ${solarAnimals[Math.floorMod(year - 1399,12)]}  ·  $month"
+}

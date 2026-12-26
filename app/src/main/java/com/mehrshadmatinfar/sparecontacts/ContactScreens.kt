@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mehrshadmatinfar.sparecontacts.data.SpareContact
@@ -172,10 +173,17 @@ fun EditPerson(vm: Book, p: SpareContact, people: List<SpareContact>) {
                     Text("+ Add number")
                 }
                 Field("Email", p.email, KeyboardType.Email) { vm.draft = p.copy(email = it) }
+                if (p.id > 0) {
+                    Text("Address book", style = type.labelMedium)
+                    Choices(listOf("Spare", "Company"), if (p.company) 1 else 0) {
+                        vm.draft = p.copy(company = it == 1)
+                    }
+                }
                 Field("Category", p.category) { vm.draft = p.copy(category = it) }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(
-                        (people.map { it.category } + listOf("Services", "Shops", "Work", "Other"))
+                        (people.filter { it.company == p.company }.map { it.category } +
+                                listOf("Services", "Shops", "Work", "Other"))
                             .distinct()
                     ) { cat ->
                         FilterChip(
@@ -267,7 +275,12 @@ fun Details(vm: Book, p: SpareContact) {
             Text(p.name, style = type.headlineMedium, fontWeight = FontWeight.Bold)
             if (p.nickname.isNotBlank()) Text(p.nickname, style = type.titleMedium)
             if (p.job.isNotBlank()) Text(p.job, color = colors.onSurfaceVariant)
-            Text((if (p.favorite) "★  " else "") + p.category, color = colors.primary)
+            Text(
+                (if (p.favorite) "★  " else "") +
+                    (if (p.company) "Company · " else "") +
+                    p.category,
+                color = colors.primary,
+            )
             p.numbers.forEach { n ->
                 Panel {
                     Text(n, style = type.titleLarge, modifier = Modifier.clickable { ctx.dial(n) })
@@ -307,6 +320,10 @@ fun Details(vm: Book, p: SpareContact) {
             p.birthday?.let { b ->
                 Panel {
                     Text("Birthday", style = type.titleMedium)
+                    Text(
+                        b.persianSigns(),
+                        style = type.bodyMedium.copy(textDirection = TextDirection.Rtl),
+                    )
                     for (cal in listOf(b.type, b.type.other)) {
                         val anchor = b.convert(cal) ?: continue
                         Text("${cal.label} · ${anchor.label()}", color = colors.primary)
@@ -447,13 +464,20 @@ fun Dates(vm: Book, people: List<SpareContact>) {
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    date.label() + if (e.person.id < 0) " · Phone" else "",
+                                    date.label() +
+                                        if (e.person.id < 0) " · Phone"
+                                        else if (e.person.company) " · Company" else "",
                                     style = type.bodyMedium,
                                 )
                                 Text(
                                     e.ageLabel(cal),
                                     style = type.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    b.persianSigns(),
+                                    style = type.bodySmall.copy(textDirection = TextDirection.Rtl),
+                                    color = colors.onSurfaceVariant,
                                 )
                                 if (b.year == null)
                                     Text("Based on ${b.type.label}", style = type.bodySmall)

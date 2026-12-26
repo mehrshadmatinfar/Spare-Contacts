@@ -43,6 +43,8 @@ fun diagnostic(e: Exception) =
         else -> "Unexpected response. Check the provider and address book format."
     }
 
+internal class ContactResponse(val status: Int, val mime: String?, val bytes: ByteArray)
+
 object Providers {
     private val client =
         OkHttpClient.Builder()
@@ -54,12 +56,16 @@ object Providers {
     private const val AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0/"
 
     internal fun request(req: Request, poll: Boolean = false): String =
-        bytes(req, poll).decodeToString()
+        response(req, poll).bytes.decodeToString()
 
-    internal fun bytes(req: Request, poll: Boolean = false): ByteArray {
+    internal fun response(req: Request, poll: Boolean = false): ContactResponse {
         client.newCall(req).execute().use { response ->
             if (response.isSuccessful || (poll && response.code == 400))
-                return requireNotNull(response.body).byteStream().limited()
+                return ContactResponse(
+                    response.code,
+                    response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(),
+                    requireNotNull(response.body).byteStream().limited(),
+                )
             if (response.code == 401) {
                 val offered =
                     response

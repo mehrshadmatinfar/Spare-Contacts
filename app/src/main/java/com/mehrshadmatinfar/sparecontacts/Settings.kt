@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import com.mehrshadmatinfar.sparecontacts.data.SpareContact
 import kotlinx.coroutines.*
 
@@ -106,6 +107,22 @@ fun Settings(vm: Book, people: List<SpareContact>) {
             }
             HorizontalDivider()
             Text("Home screen widgets", style = type.titleMedium)
+            var portraits by remember {
+                mutableStateOf(ctx.settings.getBoolean("portraitWidget", false))
+            }
+            var smile by remember { mutableStateOf(ctx.settings.getBoolean("widgetFaces", true)) }
+            Text("4 × 1 layout", style = type.labelMedium)
+            Choices(listOf("List", "Portraits"), if (portraits) 1 else 0) {
+                portraits = it == 1
+                ctx.settings.edit { putBoolean("portraitWidget", portraits) }
+                ctx.refresh()
+            }
+            Text("When a photo is missing", style = type.labelMedium)
+            Choices(listOf("Faces", "Initials"), if (smile) 0 else 1) {
+                smile = it == 0
+                ctx.settings.edit { putBoolean("widgetFaces", smile) }
+                ctx.refresh()
+            }
             Text(
                 "Long-press your home screen and open Widgets. Choose Spare Contacts, then Jalali or Miladi. Choose 1 × 1, 2 × 1 or 4 × 1. Today’s birthdays stand out. Photos and names are visible on your home screen.",
                 style = type.bodySmall,
@@ -123,7 +140,7 @@ fun Settings(vm: Book, people: List<SpareContact>) {
             Option(
                 Icons.Rounded.Save,
                 "Back up contacts",
-                "${people.size} contacts · Includes photos and notes",
+                "${people.size} contacts · Spare and Company, including photos and notes",
             ) {
                 if (people.isEmpty()) vm.error = "Add a contact before making a backup."
                 else {
@@ -274,7 +291,14 @@ fun Preview(vm: Book, list: List<SpareContact>, existing: List<SpareContact>) {
                     vm.insert(
                         selected.sorted().map { i ->
                             list[i].let { p ->
-                                if (emails) SpareContact(name = p.name, email = p.email) else p
+                                if (emails)
+                                    SpareContact(
+                                        name = p.name,
+                                        email = p.email,
+                                        company = p.company,
+                                        category = p.category,
+                                    )
+                                else p
                             }
                         }
                     )

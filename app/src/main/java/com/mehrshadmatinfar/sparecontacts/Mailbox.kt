@@ -197,6 +197,43 @@ internal fun activeContact(p: ElementTag): SpareContact? {
         .clean()
 }
 
+// Only a Sync continuation can acknowledge "no changes" with an empty 200.
+// Do not treat an empty initial response or a web sign-in page as an empty book.
+internal fun ContactResponse.activePayload(command: String, continuation: Boolean): ElementTag? {
+    val format =
+        when (mime) {
+            "application/vnd.ms-sync.wbxml" -> "WBXML"
+            "text/html",
+            "application/xhtml+xml" -> "HTML"
+            "application/xml",
+            "text/xml" -> "XML"
+            null,
+            "" -> "unspecified"
+            "application/octet-stream" -> "binary"
+            else -> "other"
+        }
+    if (
+        status == 200 &&
+            command == "Sync" &&
+            continuation &&
+            bytes.isEmpty() &&
+            format in setOf("unspecified", "WBXML", "binary")
+    )
+        return null
+    if (status == 200 && bytes.firstOrNull() == 3.toByte()) {
+        try {
+            return decodeTags(bytes)
+        } catch (_: IllegalArgumentException) {
+            /* report only safe metadata */
+        }
+    }
+    val step = if (command != "Sync") command else if (continuation) "Sync page" else "Initial Sync"
+    val hint =
+        if (format == "HTML") "Check web sign-in requirements."
+        else "Try Directory search for coworkers."
+    throw ProviderFailure("$step · HTTP $status · $format · ${bytes.size} bytes. $hint")
+}
+
 internal class ActiveContacts(
     private val url: HttpUrl,
     private val email: String,
@@ -204,8 +241,13 @@ internal class ActiveContacts(
     private val secret: String,
     private val device: String,
     private val version: String,
+    private val send: (Request) -> ContactResponse = { Providers.response(it) },
 ) {
-    private suspend fun call(command: String, body: ElementTag): ElementTag {
+    private suspend fun call(
+        command: String,
+        body: ElementTag,
+        continuation: Boolean = false,
+    ): ElementTag? {
         currentCoroutineContext().ensureActive()
         require(
             url.isHttps &&
@@ -229,18 +271,13 @@ internal class ActiveContacts(
                 .header("User-Agent", "SpareContacts/" + BuildConfig.VERSION_NAME)
                 .post(encodeTags(body).toRequestBody("application/vnd.ms-sync.wbxml".toMediaType()))
                 .build()
-        val bytes = Providers.bytes(request)
-        if (bytes.firstOrNull() != 3.toByte())
-            throw ProviderFailure(
-                "Unexpected ActiveSync response to $command. Check endpoint or web sign-in requirements."
-            )
-        return decodeTags(bytes)
+        return send(request).activePayload(command, continuation)
     }
 
-    suspend fun search(term: String) = galResults(call("Search", galRequest(term)))
+    suspend fun search(term: String) = galResults(requireNotNull(call("Search", galRequest(term))))
 
     suspend fun contacts(): List<SpareContact> {
-        val folders = call("FolderSync", node(0x716, ElementTag(0x712, "0")))
+        val folders = requireNotNull(call("FolderSync", node(0x716, ElementTag(0x712, "0"))))
         folders.checkStatus(0x70c)
         val folder =
             folders.first(0x70e)?.all(0x70f)?.firstOrNull { it.value(0x70a) == "9" }?.value(0x708)
@@ -256,7 +293,9 @@ internal class ActiveContacts(
                 fields += ElementTag(19, "1")
                 fields += ElementTag(21, "50")
             }
-            val response = call("Sync", node(5, node(28, node(15, *fields.toTypedArray()))))
+            val response =
+                call("Sync", node(5, node(28, node(15, *fields.toTypedArray()))), key != "0")
+                    ?: return results.values.toList()
             if (response.first(14) != null) response.checkStatus(14)
             val collection = requireNotNull(response.first(28)?.first(15))
             collection.checkStatus(14)

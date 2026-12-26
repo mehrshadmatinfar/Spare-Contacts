@@ -6,6 +6,8 @@ A new contact only goes to the app’s Room database, `spare_contacts.db`. The a
 
 Linking Phone requests READ_CONTACTS. The app groups Android data rows by contact ID and represents them in memory using negative IDs to keep them distinct from Room records. Thumbnails are loaded on demand. The phone list is refreshed on resume and via a debounced ContentObserver. Background updates use a WorkManager content trigger while reminders or widgets are active, plus the normal widget refresh. Android can defer these jobs. Disconnecting clears the view. To revoke the system permission, use Android settings.
 
+Room schema 4 adds a company flag, defaulting to false. Directory saves set the flag and check duplicates only in the selected company category. A contact can change books through the editor. Full JSON and encrypted backups preserve the flag. Older backups default to Spare.
+
 Room schema 3 adds nickname and job with empty defaults. Schema 2 entries survive intact. Older imports did not track source IDs, so they are never removed or relabeled automatically.
 
 A system dialer, SMS composer, social app, browser, file provider or share recipient can retain information you send to it. The number can appear in system call or SMS history. Launchers display widget names and photos. Notifications use private lock-screen visibility, subject to device settings.
@@ -15,7 +17,7 @@ A system dialer, SMS composer, social app, browser, file provider or share recip
 | File | Responsibility |
 | --- | --- |
 | MainActivity.kt | Activity, lifecycle, ViewModel, navigation, Material 3 palettes, search and filters |
-| data/Contact.kt | Room entity, DAO and non-destructive migrations for email, nickname and job |
+| data/Contact.kt | Room entity, DAO and non-destructive migrations for email, nickname, job and company membership |
 | ContactScreens.kt | Profile, editor, calendar selection, contact sharing and birthdays |
 | AndroidIO.kt | Android contact queries, private photos, external intents and share URIs |
 | Birthdays.kt | Date validation and conversion, annual recurrence and sorting |
@@ -24,6 +26,7 @@ A system dialer, SMS composer, social app, browser, file provider or share recip
 | AccountDirectory.kt | Search Android directory providers and enforce their export policy |
 | ContactMerge.kt | Duplicate filtering, source selection and category matching |
 | PhoneDirectory.kt | Optional phone link, change observation and thumbnail invalidation |
+| CompanyAccount.kt | Optional per-method encrypted login in app-private storage |
 | MailPage.kt | Contact sources, directory results, category saves and redacted diagnostics |
 | Exchange.kt | OWA address handling, EWS directory lookup and paged personal contacts |
 | Mailbox.kt | Exchange ActiveSync contact commands and bounded WBXML parsing |
@@ -31,6 +34,8 @@ A system dialer, SMS composer, social app, browser, file provider or share recip
 | Transfer.kt | Versioned JSON, authenticated backup, basic vCard import and export |
 
 ## Birthdays
+
+The traditional year animal uses a 12-year cycle with 1399 as the year of the rat. Month signs follow the twelve Jalali months from حمل through حوت. A complete Miladi birthday is converted to Jalali before lookup.
 
 Store the entered calendar, month and day, with an optional year. Convert a complete birth **date** once to establish the month and day in the other calendar. For each calendar, find the first anniversary on or after the local civil date. Compare local dates without midnight timestamps or fixed 365-day offsets. In shorter years February 29 falls on February 28, and Esfand 30 falls on Esfand 29. The original remains intact. Without a year, both views follow the entered calendar because the other anniversary cannot be determined uniquely.
 
@@ -51,6 +56,10 @@ Each calendar registers three providers. The 1 × 1 and 2 × 1 widgets use compa
 
 The app stores the public application ID locally. It holds the access token in memory while reading the default contacts folder through [Microsoft Graph](https://learn.microsoft.com/graph/api/user-list-contacts). It checks the origin of pagination links and disables automatic redirects. Organization access uses the [users endpoint](https://learn.microsoft.com/graph/api/user-list-users) with basic fields only. Search takes the first 100 matches. Full downloads follow pagination with a 100-page limit. No flow requests a refresh token or access to mail. See [device authorization](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-device-code).
 
+### Saved connections
+
+The Directory forms can remember one account per Basic-authentication method after a successful operation. Android Keystore generates a separate AES-256 key for each method. The app stores the encrypted profile and the provider-generated 12-byte IV in private preferences using AES-GCM. It never falls back to plaintext. The endpoint and identity are locked together while a saved account is active. Forgetting removes the encrypted record and its key. A saved account can be used by anyone with access to the unlocked app. Microsoft Graph tokens are temporary.
+
 ### Android account directory
 
 The app requests READ_CONTACTS on demand. It queries the [system directory list](https://developer.android.com/reference/android/provider/ContactsContract.Directory) and excludes local directories. The user selects a provider and initiates a search. Queries go through Android ContactsProvider. Saving is allowed only for a provider advertising EXPORT_SUPPORT_ANY_ACCOUNT. Other results and name-only lookups are view-only. A company-managed profile may restrict access.
@@ -61,7 +70,7 @@ The app discards OWA query strings and fragments. It displays the proposed HTTPS
 
 * Directory uses [ResolveNames](https://learn.microsoft.com/en-us/exchange/client-developer/web-service-reference/resolvenames-operation) scoped to ActiveDirectory. Multiple matches are expected and returned for review. This is a user-initiated lookup with up to 100 results. Phone availability depends on directory fields and permissions.
 * EWS reads the default Contacts folder with FindItem and GetItem in pages of 100. The XML reader rejects document type and entity declarations.
-* ActiveSync uses a randomly generated installation identifier and an explicit protocol version. It uses [GAL Search](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-ascmd/85214546-10c6-4b9c-8abb-bbf65a385dfa) or FolderSync followed by a read-only Sync for the default contact folder. The client issues no server edits. It stops on provisioning requirements. Server policy can prevent access even if a different client works.
+* ActiveSync uses a randomly generated installation identifier and an explicit protocol version. It uses [GAL Search](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-ascmd/85214546-10c6-4b9c-8abb-bbf65a385dfa) or FolderSync followed by a read-only Sync for the default contact folder. The client accepts an [empty Sync response](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-ascmd/01073183-be2b-494d-882f-91515eb8b235) only after obtaining a sync key and receiving HTTP 200 with a compatible or absent content type. It keeps earlier pages. Unexpected responses report only safe metadata. The client issues no server edits. It stops on provisioning requirements. Server policy can prevent access even if a different client works.
 * HTTP response reads are capped at 16 MiB per request. Contact imports target up to 10,000 contacts. A server may impose smaller limits. CardDAV, Exchange and ActiveSync do not follow redirects with credentials.
 
 ### Google Contacts and other providers

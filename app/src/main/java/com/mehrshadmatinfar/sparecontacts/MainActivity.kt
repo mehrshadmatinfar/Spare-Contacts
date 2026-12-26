@@ -97,12 +97,23 @@ class Book(private val app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(false)
     var query by mutableStateOf("")
     var filter by mutableStateOf<String?>(null)
+    var companyOpen by mutableStateOf(false)
+
+    fun companyDirectory(open: Boolean, category: String? = null) {
+        companyOpen = open
+        query = ""
+        favorites = false
+        filter = category
+        page = Page.Mail
+    }
+
     var favorites by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
 
     fun route(intent: Intent) {
         if (intent.action?.startsWith("birthday.") != true) return
         display = CalendarType.entries.find { it.name == intent.getStringExtra("type") } ?: calendar
+        if (companyOpen) companyDirectory(false)
         page = Page.Dates
         selected = intent.getLongExtra("contact", 0L)
     }
@@ -113,6 +124,7 @@ class Book(private val app: Application) : AndroidViewModel(app) {
             preview != null -> preview = null
             importing -> importing = false
             selected != 0L -> selected = 0L
+            page == Page.Mail && companyOpen -> companyDirectory(false)
             else -> page = Page.People
         }
     }
@@ -185,12 +197,12 @@ class Book(private val app: Application) : AndroidViewModel(app) {
         runTask("Couldn’t save contacts. Check the category and available space.") {
             val seen =
                 dao.all()
-                    .filter { it.category.equals(category.trim(), true) }
+                    .filter { it.company && it.category.equals(category.trim(), true) }
                     .mapTo(mutableSetOf()) { it.saveKey() }
             val fresh =
                 list
                     .filter { seen.add(it.saveKey()) }
-                    .map { it.copy(id = 0, category = category.trim()).clean() }
+                    .map { it.copy(id = 0, company = true, category = category.trim()).clean() }
             if (fresh.isNotEmpty()) {
                 dao.insertAll(fresh)
                 app.settings.edit().putString("lastCategory", category.trim()).apply()
@@ -334,12 +346,18 @@ fun Bar(title: String, back: (() -> Unit)? = null, actions: @Composable RowScope
 @Composable
 private fun Home(vm: Book, people: List<SpareContact>) {
     Scaffold(
-        topBar = { if (vm.page == Page.Dates || vm.page == Page.Settings) Bar(vm.page.title) },
+        topBar = {
+            if (vm.page == Page.Dates || vm.page == Page.Settings) Bar(vm.page.title)
+            else if (vm.page == Page.Mail && vm.companyOpen) Bar("Company contacts", vm::back)
+        },
         bottomBar = {
             NavigationBar {
                 for (p in Page.entries) NavigationBarItem(
                     vm.page == p,
-                    { vm.page = p },
+                    {
+                        if (vm.companyOpen) vm.companyDirectory(false)
+                        vm.page = p
+                    },
                     icon = { Icon(p.icon, null) },
                     modifier = Modifier.testTag("tab-" + p.name),
                     label = { Text(p.title) },
@@ -366,7 +384,7 @@ private fun Home(vm: Book, people: List<SpareContact>) {
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
             when (vm.page) {
-                Page.People -> Directory(vm, people)
+                Page.People -> Directory(vm, remember(people) { people.filterNot { it.company } })
                 Page.Dates ->
                     Dates(
                         vm,
@@ -375,7 +393,10 @@ private fun Home(vm: Book, people: List<SpareContact>) {
                         },
                     )
                 Page.Phone -> PhonePage(vm)
-                Page.Mail -> MailPage(vm)
+                Page.Mail ->
+                    if (vm.companyOpen)
+                        Directory(vm, remember(people) { people.filter { it.company } })
+                    else MailPage(vm)
                 Page.Settings -> Settings(vm, people)
             }
         }
@@ -521,7 +542,7 @@ fun Directory(vm: Book, people: List<SpareContact>) {
                             unfocusedIndicatorColor = Color.Transparent,
                         ),
                 )
-                if (!device)
+                if (vm.page == Page.People)
                     IconButton({ vm.importing = true }) {
                         Icon(Icons.Rounded.PersonAddAlt1, "Import contacts", tint = colors.primary)
                     }
@@ -605,6 +626,17 @@ fun Directory(vm: Book, people: List<SpareContact>) {
                     ) {
                         vm.phone.reconnect()
                     }
+            }
+        else if (people.isEmpty() && vm.page == Page.Mail)
+            item {
+                Empty(
+                    "No company contacts",
+                    "Save a result from Directory to see it here.",
+                    Icons.Rounded.Business,
+                    "Find contacts",
+                ) {
+                    vm.companyDirectory(false)
+                }
             }
         else if (people.isEmpty())
             item {

@@ -51,6 +51,8 @@ fun SpareContact.clean() =
 
 fun SpareContact.identity() =
     listOf(
+        company.toString(),
+        if (company) category.lowercase().trim() else "",
         name.lowercase().trim(),
         numbers.map { n -> n.latinDigits().filter(Char::isDigit) }.sorted().joinToString(","),
         email.lowercase().trim(),
@@ -86,6 +88,7 @@ object Transfer {
                     .put("job", c.job)
                     .put("phone", c.phone)
                     .put("email", c.email)
+                    .put("company", c.company)
                     .put("category", c.category)
                     .put("notes", c.notes)
                     .put("telegram", c.telegram)
@@ -140,6 +143,7 @@ object Transfer {
                         job = o.optString("job"),
                         phone = o.optString("phone"),
                         email = o.optString("email"),
+                        company = o.optBoolean("company"),
                         category = o.optString("category"),
                         notes = o.optString("notes"),
                         instagram = o.optString("instagram"),

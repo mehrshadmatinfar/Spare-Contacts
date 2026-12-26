@@ -33,17 +33,19 @@ class IntegrationTest {
         }
         val room =
             Room.databaseBuilder(context, ContactsDatabase::class.java, name)
-                .addMigrations(ContactsDatabase.fieldsMigration)
+                .addMigrations(ContactsDatabase.fieldsMigration, ContactsDatabase.companyMigration)
                 .build()
         try {
             val item = room.contacts().all().single()
             assertEquals("Old contact", item.name)
+            assertFalse(item.company)
             assertEquals("old notes", item.notes)
             assertEquals(28, item.birthDay)
             assertEquals("", item.job)
             assertEquals("", item.nickname)
-            room.contacts().upsert(item.copy(job = "Editor", nickname = "Nick"))
+            room.contacts().upsert(item.copy(job = "Editor", nickname = "Nick", company = true))
             assertEquals("Nick", room.contacts().all().single().nickname)
+            assertTrue(room.contacts().all().single().company)
         } finally {
             room.close()
             context.deleteDatabase(name)

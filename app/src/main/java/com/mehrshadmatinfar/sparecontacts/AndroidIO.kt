@@ -156,7 +156,11 @@ fun Context.avatarBitmap(person: SpareContact, size: Int): Bitmap? {
         .getOrNull()
 }
 
-fun SpareContact.roundIcon(context: Context, highlight: Boolean = false): Bitmap {
+fun SpareContact.roundIcon(
+    context: Context,
+    highlight: Boolean = false,
+    smile: Boolean = false,
+): Bitmap {
     val result = Bitmap.createBitmap(108, 108, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(result)
     val paint =
@@ -165,7 +169,26 @@ fun SpareContact.roundIcon(context: Context, highlight: Boolean = false): Bitmap
         }
     canvas.drawCircle(54f, 54f, 53f, paint)
     val image = context.avatarBitmap(this, 108)
-    if (image == null) {
+    if (image == null && smile) {
+        // A high-contrast face remains legible even in a short birthday row.
+        val palette =
+            intArrayOf(
+                0xff9edbff.toInt(),
+                0xff9ce4d0.toInt(),
+                0xffffc1a8.toInt(),
+                0xffd0c5ff.toInt(),
+            )
+        paint.color =
+            if (highlight) 0xffffce54.toInt()
+            else palette[Math.floorMod(name.hashCode(), palette.size)]
+        canvas.drawCircle(54f, 54f, if (highlight) 47f else 53f, paint)
+        paint.color = 0xff20294a.toInt()
+        for (x in listOf(36f, 72f)) canvas.drawOval(x - 5, 34f, x + 5, 49f, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 7f
+        paint.strokeCap = Paint.Cap.ROUND
+        canvas.drawArc(31f, 35f, 77f, 78f, 20f, 140f, false, paint)
+    } else if (image == null) {
         paint.color = if (highlight) Color.WHITE else 0xff164c96.toInt()
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = 40f

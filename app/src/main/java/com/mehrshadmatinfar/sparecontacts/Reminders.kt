@@ -267,9 +267,11 @@ internal fun renderWidget(
             else -> 4
         },
 ): RemoteViews {
-    val table = cells == 4 && width !in 1..179
-    val count = if (table) 4 else if (cells == 1 || width in 1..90) 1 else 2
-    val sections = if (table && height >= 112 && list.size > 4) 2 else 1
+    val wide = cells == 4 && width !in 1..179
+    val table = wide && !c.settings.getBoolean("portraitWidget", false)
+    val smile = c.settings.getBoolean("widgetFaces", true)
+    val count = if (wide) 4 else if (cells == 1 || width in 1..90) 1 else 2
+    val sections = if (wide && height >= 112 && list.size > 4) 2 else 1
     val view = RemoteViews(c.packageName, if (table) R.layout.widget else R.layout.widget_compact)
     view.setOnClickPendingIntent(R.id.widget, c.pending(0, type))
     view.setViewVisibility(R.id.empty, if (list.isEmpty()) View.VISIBLE else View.GONE)
@@ -293,7 +295,7 @@ internal fun renderWidget(
             event.person.birthday?.convert(type)?.year?.let { date.year!! - it }?.takeIf { it >= 0 }
         val shortDate =
             listOf(date.month, date.day).joinToString("/") { it.toString().padStart(2, '0') }
-        tile.setImageViewBitmap(R.id.photo, event.person.roundIcon(c, today))
+        tile.setImageViewBitmap(R.id.photo, event.person.roundIcon(c, today, smile))
         tile.setTextViewText(R.id.name, event.person.name)
         if (table) {
             val size =

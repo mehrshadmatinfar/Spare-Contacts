@@ -1,6 +1,7 @@
 package com.mehrshadmatinfar.sparecontacts
 
 import android.graphics.Bitmap
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -20,6 +21,14 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AppTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    @org.junit.After
+    fun cleanDatabase() {
+        val database = ContactsDatabase.get(ui.activity)
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            database.clearAllTables()
+        }
+    }
 
     private fun capture(name: String) {
         val folder = System.getenv("SPARE_SNAPSHOTS") ?: return
@@ -228,10 +237,75 @@ class AppTest {
         ui.waitUntil(10000) { ui.runOnIdle { vm.people.value.size == 1 && !vm.busy } }
         ui.runOnIdle { vm.saveDirectory(listOf(row.copy(phone = "1234")), "Team") }
         ui.waitUntil(10000) { ui.runOnIdle { !vm.busy } }
-        ui.runOnIdle { assertEquals("Team", vm.people.value.single().category) }
+        ui.runOnIdle {
+            assertEquals("Team", vm.people.value.single().category)
+            assertTrue(vm.people.value.single().company)
+        }
+        ui.onNodeWithText("Sample").assertDoesNotExist()
         ui.onNodeWithTag("tab-Mail").performClick()
         ui.onNodeWithText("Team · 1 saved").performClick()
         ui.onNodeWithText("Sample").assertExists()
+        ui.onNodeWithText("Company contacts").assertExists()
+        ui.onNodeWithText("Sample").performClick()
+        ui.onNodeWithContentDescription("Edit").performClick()
+        ui.onNodeWithText("Spare").performScrollTo().performClick()
+        ui.onNodeWithText("Save").performClick()
+        ui.waitUntil(10000) { ui.runOnIdle { !vm.people.value.single().company && !vm.busy } }
+        ui.runOnIdle { vm.back() }
+        ui.onNodeWithText("Sample").assertDoesNotExist()
+        ui.onNodeWithTag("tab-People").performClick()
+        ui.onNodeWithText("Sample").assertExists()
+    }
+
+    @Test
+    fun dialFromDirectoryWithoutSaving() {
+        val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[Book::class.java] }
+        val dao = ContactsDatabase.get(ui.activity).contacts()
+        val before = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) { dao.all() }
+        val row = SpareContact(name = "Sample", phone = "+44123456\n۵۵۵۱۲۳۴")
+        ui.runOnIdle {
+            ui.activity.setContent {
+                androidx.compose.material3.MaterialTheme {
+                    Results(vm, listOf(row), emptyList(), "Work", {}, true, {})
+                }
+            }
+        }
+        ui.onNodeWithText("Call +44123456").assertExists()
+        ui.onNodeWithText("Call ۵۵۵۱۲۳۴").performScrollTo().performClick()
+        ui.runOnIdle {
+            val intent = org.robolectric.Shadows.shadowOf(ui.activity).nextStartedActivity
+            assertEquals(android.content.Intent.ACTION_DIAL, intent.action)
+            assertEquals("tel:5551234", intent.dataString)
+            assertFalse(vm.busy)
+        }
+        assertEquals(
+            before,
+            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) { dao.all() },
+        )
+    }
+
+    @Test
+    fun fourPortraitsForBothCalendars() {
+        ui.runOnIdle {
+            val today = LocalDate.of(2026, 1, 17)
+            val people =
+                (1..4).map {
+                    SpareContact(id = it.toLong(), name = "Sample $it")
+                        .withBirthday(Birthday(CalendarType.GREGORIAN, 2000, 1, 16 + it))
+                }
+            ui.activity.settings.edit().putBoolean("portraitWidget", true).apply()
+            for (calendar in CalendarType.entries) {
+                val widget =
+                    renderWidget(ui.activity, calendar, upcoming(people, today, calendar), 320, 80)
+                        .apply(ui.activity, android.widget.FrameLayout(ui.activity))
+                val row = widget.findViewById<android.widget.LinearLayout>(R.id.top)
+                assertEquals(android.widget.LinearLayout.HORIZONTAL, row.orientation)
+                assertEquals(4, row.childCount)
+                for (i in 0 until 4) assertNotNull(
+                    row.getChildAt(i).findViewById<android.widget.ImageView>(R.id.photo).drawable
+                )
+            }
+        }
     }
 
     @Test
