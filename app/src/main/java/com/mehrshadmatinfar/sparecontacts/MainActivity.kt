@@ -24,7 +24,6 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
@@ -36,7 +35,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
 class MainActivity : ComponentActivity() {
-    private val vm by viewModels<Book>()
+    private val vm by viewModels<Book> { ViewModelProvider.AndroidViewModelFactory(application) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,12 +54,15 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.today = LocalDate.now()
+        vm.phone.reconnect()
     }
 }
 
 enum class Page(val title: String, val icon: ImageVector) {
-    People("Contacts", Icons.Rounded.PeopleAlt),
+    People("Spare", Icons.Rounded.PeopleAlt),
+    Phone("Phone", Icons.Rounded.Contacts),
     Dates("Birthdays", Icons.Rounded.Cake),
+    Mail("Email", Icons.Rounded.Email),
     Settings("Settings", Icons.Rounded.Settings),
 }
 
@@ -74,6 +76,13 @@ class Book(private val app: Application) : AndroidViewModel(app) {
     private val dao = ContactsDatabase.get(app).contacts()
     val people =
         dao.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val phone = PhoneDirectory(app, viewModelScope)
+
+    override fun onCleared() {
+        phone.close()
+    }
+
+    var phoneQuery by mutableStateOf("")
     var page by mutableStateOf(Page.People)
     var selected by mutableLongStateOf(0L)
     var draft by mutableStateOf<SpareContact?>(null)
@@ -140,6 +149,7 @@ class Book(private val app: Application) : AndroidViewModel(app) {
 
     fun save(person: SpareContact) =
         runTask("Couldn’t save. Check field lengths and available space.") {
+            require(person.id >= 0)
             dao.upsert(person.clean())
             draft = null
             filter = null
@@ -150,6 +160,7 @@ class Book(private val app: Application) : AndroidViewModel(app) {
 
     fun delete(person: SpareContact) =
         runTask("Couldn’t delete this contact.") {
+            require(person.id > 0)
             dao.delete(person.id)
             selected = 0
             filter = null
@@ -246,24 +257,29 @@ fun App(vm: Book) {
         ) {
             if (!vm.busy) vm.back()
         }
-        Surface(Modifier.fillMaxSize()) {
-            val draft = vm.draft
-            val current = people.find { it.id == vm.selected }
-            val preview = vm.preview
-            when {
-                preview != null -> Preview(vm, preview, people)
-                vm.importing -> Imports(vm)
-                draft != null -> EditPerson(vm, draft, people)
-                current != null -> Details(vm, current)
-                else -> Home(vm, people)
-            }
-            if (vm.busy)
-                Box(
-                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = .22f)).clickable {},
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
+        CompositionLocalProvider(LocalPhoneRevision provides vm.phone.revision) {
+            Surface(Modifier.fillMaxSize()) {
+                val draft = vm.draft
+                val current =
+                    (if (vm.selected < 0) vm.phone.people else people).find { it.id == vm.selected }
+                val preview = vm.preview
+                when {
+                    preview != null -> Preview(vm, preview, people)
+                    vm.importing -> Imports(vm)
+                    draft != null -> EditPerson(vm, draft, people)
+                    current != null -> Details(vm, current)
+                    else -> Home(vm, people)
                 }
+                if (vm.busy)
+                    Box(
+                        Modifier.fillMaxSize()
+                            .background(Color.Black.copy(alpha = .22f))
+                            .clickable {},
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+            }
         }
         vm.error?.let { message ->
             AlertDialog(
@@ -291,14 +307,6 @@ fun Bar(title: String, back: (() -> Unit)? = null, actions: @Composable RowScope
         navigationIcon = {
             if (back != null)
                 IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-            else
-                Image(
-                    painterResource(R.drawable.spare_logo),
-                    null,
-                    Modifier.padding(start = 12.dp, end = 6.dp)
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(11.dp)),
-                )
         },
         actions = actions,
     )
@@ -307,14 +315,7 @@ fun Bar(title: String, back: (() -> Unit)? = null, actions: @Composable RowScope
 @Composable
 private fun Home(vm: Book, people: List<SpareContact>) {
     Scaffold(
-        topBar = {
-            Bar(if (vm.page == Page.People) "Spare Contacts" else vm.page.title) {
-                if (vm.page == Page.People)
-                    IconButton({ vm.importing = true }) {
-                        Icon(Icons.Rounded.PersonAddAlt1, "Import contacts", tint = colors.primary)
-                    }
-            }
-        },
+        topBar = { if (vm.page == Page.Dates || vm.page == Page.Settings) Bar(vm.page.title) },
         bottomBar = {
             NavigationBar {
                 for (p in Page.entries) NavigationBarItem(
@@ -327,7 +328,7 @@ private fun Home(vm: Book, people: List<SpareContact>) {
             }
         },
         floatingActionButton = {
-            if (vm.page != Page.Settings)
+            if (vm.page == Page.People)
                 ExtendedFloatingActionButton(
                     text = { Text("Add contact") },
                     icon = { Icon(Icons.Rounded.Add, null) },
@@ -347,7 +348,10 @@ private fun Home(vm: Book, people: List<SpareContact>) {
         Box(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
             when (vm.page) {
                 Page.People -> Directory(vm, people)
-                Page.Dates -> Dates(vm, people)
+                Page.Dates ->
+                    Dates(vm, remember(people, vm.phone.people) { people + vm.phone.people })
+                Page.Phone -> PhonePage(vm)
+                Page.Mail -> MailPage(vm)
                 Page.Settings -> Settings(vm, people)
             }
         }
@@ -355,12 +359,14 @@ private fun Home(vm: Book, people: List<SpareContact>) {
 }
 
 @Composable
-fun Avatar(person: SpareContact, size: Dp = 48.dp) {
+fun Avatar(person: SpareContact, size: Dp = 48.dp, gold: Boolean = person.favorite) {
+    val context = LocalContext.current
+    val revision = if (person.id < 0) LocalPhoneRevision.current else 0
     val image by
-        produceState<android.graphics.Bitmap?>(null, person.photo) {
-            value = withContext(Dispatchers.Default) { person.picture(256) }
+        produceState<android.graphics.Bitmap?>(null, person.photo, person.id, revision) {
+            value = null
+            value = withContext(Dispatchers.IO) { context.avatarBitmap(person, 256) }
         }
-    val gold = person.favorite
     Box(
         Modifier.size(size)
             .clip(CircleShape)
@@ -368,7 +374,13 @@ fun Avatar(person: SpareContact, size: Dp = 48.dp) {
         contentAlignment = Alignment.Center,
     ) {
         val bitmap = image
-        if (bitmap != null) Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize())
+        if (bitmap != null)
+            Image(
+                bitmap.asImageBitmap(),
+                null,
+                Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            )
         else
             Text(
                 person.initials().ifBlank { "+" },
@@ -437,24 +449,20 @@ fun Empty(
 @Composable
 fun Directory(vm: Book, people: List<SpareContact>) {
     val context = LocalContext.current
+    val device = vm.page == Page.Phone
+    val query = if (device) vm.phoneQuery else vm.query
+    fun search(q: String) {
+        if (device) vm.phoneQuery = q else vm.query = q
+    }
     val categories = remember(people) { people.map { it.category }.distinct().sorted() }
     val visible =
-        remember(people, vm.query, vm.filter, vm.favorites) {
-            val q = vm.query.trim().latinDigits()
+        remember(people, query, vm.filter, vm.favorites, device) {
             people
                 .filter { p ->
-                    (!vm.favorites || p.favorite) &&
-                        (vm.filter == null || vm.filter == p.category) &&
-                        listOf(
-                                p.name,
-                                p.category,
-                                p.phone,
-                                p.email,
-                                p.telegram,
-                                p.instagram,
-                                p.notes,
-                            )
-                            .any { it.latinDigits().contains(q, true) }
+                    (device ||
+                        ((!vm.favorites || p.favorite) &&
+                            (vm.filter == null || vm.filter == p.category))) &&
+                        p.matchesSearch(query)
                 }
                 .sortedByDescending { it.favorite }
         }
@@ -464,28 +472,54 @@ fun Directory(vm: Book, people: List<SpareContact>) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         item {
-            TextField(
-                vm.query,
-                { vm.query = it },
-                Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = CircleShape,
-                placeholder = { Text("Search contacts") },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                trailingIcon = {
-                    if (vm.query.isNotEmpty())
-                        IconButton({ vm.query = "" }) { Icon(Icons.Rounded.Close, "Clear") }
-                },
-                colors =
-                    TextFieldDefaults.colors(
-                        focusedContainerColor = colors.surfaceContainerHigh,
-                        unfocusedContainerColor = colors.surfaceContainer,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                    ),
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextField(
+                    query,
+                    ::search,
+                    Modifier.weight(1f),
+                    singleLine = true,
+                    shape = CircleShape,
+                    placeholder = { Text("Search by name or number") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty())
+                            IconButton({ search("") }) { Icon(Icons.Rounded.Close, "Clear") }
+                    },
+                    colors =
+                        TextFieldDefaults.colors(
+                            focusedContainerColor = colors.surfaceContainerHigh,
+                            unfocusedContainerColor = colors.surfaceContainer,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                        ),
+                )
+                if (!device)
+                    IconButton({ vm.importing = true }) {
+                        Icon(Icons.Rounded.PersonAddAlt1, "Import contacts", tint = colors.primary)
+                    }
+            }
         }
-        if (people.isNotEmpty())
+        if (device)
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Phone contacts · ${people.size}",
+                        Modifier.weight(1f),
+                        style = type.titleSmall,
+                        color = colors.primary,
+                    )
+                    TextButton({
+                        vm.phone.link(false)
+                        vm.phoneQuery = ""
+                    }) {
+                        Text("Disconnect")
+                    }
+                }
+            }
+        if (!device && people.isNotEmpty())
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
@@ -528,7 +562,20 @@ fun Directory(vm: Book, people: List<SpareContact>) {
                     }
                 }
             }
-        if (people.isEmpty())
+        if (device && people.isEmpty())
+            item {
+                if (vm.phone.loading) LinearProgressIndicator()
+                else
+                    Empty(
+                        "No phone contacts",
+                        vm.phone.problem ?: "Your Android contacts will appear here.",
+                        Icons.Rounded.Contacts,
+                        "Refresh",
+                    ) {
+                        vm.phone.reconnect()
+                    }
+            }
+        else if (people.isEmpty())
             item {
                 Spacer(Modifier.height(24.dp))
                 Empty(
@@ -542,7 +589,7 @@ fun Directory(vm: Book, people: List<SpareContact>) {
             }
         else if (visible.isEmpty())
             item {
-                Empty("No matching contacts", "Try another name or category.", Icons.Rounded.Search)
+                Empty("No matching contacts", "Try another name or number.", Icons.Rounded.Search)
             }
         items(visible, key = { it.id }) { p ->
             Row(
@@ -562,7 +609,10 @@ fun Directory(vm: Book, people: List<SpareContact>) {
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        listOf(p.category, p.numbers.firstOrNull() ?: p.email)
+                        listOf(
+                                if (device) p.job else p.category,
+                                p.numbers.firstOrNull() ?: p.email,
+                            )
                             .filter(String::isNotBlank)
                             .joinToString(" · "),
                         style = type.bodySmall,

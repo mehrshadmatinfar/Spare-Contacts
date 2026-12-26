@@ -134,4 +134,28 @@ Sara,"Ahmadi, Jr",sara@example.com,+44123,1998-02-15,"hello, world"
         assertEquals(2, m.birthMonth)
         assertEquals("+9812", m.phone)
     }
+
+    @Test
+    fun searchAndNewFieldsRoundTrip() {
+        val person =
+            SpareContact(
+                name = "Alex",
+                nickname = "Lex",
+                job = "Builder",
+                phone = "+98 (912) 999-1111\n555 123",
+            )
+        for (q in listOf("leX", "builder", "ALEX", "۹۱۲ ۹۹۹", "(555)12", "٩١٢-٩٩٩")) assertTrue(
+            person.matchesSearch(q)
+        )
+        assertFalse(person.matchesSearch("1111555"))
+        assertEquals(person, Transfer.read(Transfer.export(listOf(person))).single())
+        assertEquals(person, Transfer.parseCards(Transfer.card(person)).single())
+        assertEquals(
+            "Builder",
+            ContactCsv.parse("Name,Nickname,Job Title\nAlex,Lex,Builder").single().job,
+        )
+        val old =
+            Transfer.read("""{"version":1,"contacts":[{"name":"Old"}]}""".toByteArray()).single()
+        assertEquals("", old.job)
+    }
 }

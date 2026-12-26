@@ -137,17 +137,36 @@ fun SpareContact.picture(size: Int = 128): Bitmap? =
 fun SpareContact.initials() =
     name.trim().split(Regex("\\s+")).take(2).joinToString("") { it.take(1) }.uppercase()
 
-fun SpareContact.roundIcon(): Bitmap {
+fun Context.avatarBitmap(person: SpareContact, size: Int): Bitmap? {
+    if (person.id >= 0) return person.picture(size)
+    if (!phoneLinked) return null
+    val uri =
+        android.content.ContentUris.withAppendedId(
+            android.provider.ContactsContract.Contacts.CONTENT_URI,
+            -person.id,
+        )
+    return runCatching {
+            android.provider.ContactsContract.Contacts.openContactPhotoInputStream(
+                    contentResolver,
+                    uri,
+                    false,
+                )
+                ?.let { scaled(it.limited(), size) }
+        }
+        .getOrNull()
+}
+
+fun SpareContact.roundIcon(context: Context, highlight: Boolean = false): Bitmap {
     val result = Bitmap.createBitmap(108, 108, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(result)
     val paint =
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            color = 0xffd7e6ff.toInt()
+            color = if (highlight) 0xff155cc1.toInt() else 0xffd7e6ff.toInt()
         }
     canvas.drawCircle(54f, 54f, 53f, paint)
-    val image = picture(108)
+    val image = context.avatarBitmap(this, 108)
     if (image == null) {
-        paint.color = 0xff164c96.toInt()
+        paint.color = if (highlight) Color.WHITE else 0xff164c96.toInt()
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = 40f
         canvas.drawText(initials(), 54f, 54f - (paint.descent() + paint.ascent()) / 2, paint)
@@ -161,23 +180,49 @@ fun SpareContact.roundIcon(): Bitmap {
 fun Context.phoneBook(): List<SpareContact> {
     val map = linkedMapOf<Long, SpareContact>()
     val fields =
-        arrayOf(Data.CONTACT_ID, Data.DISPLAY_NAME_PRIMARY, Data.MIMETYPE, Data.DATA1, Data.DATA2)
-    val types = arrayOf(Phone.CONTENT_ITEM_TYPE, Event.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE)
+        arrayOf(
+            Data.CONTACT_ID,
+            Data.DISPLAY_NAME_PRIMARY,
+            Data.MIMETYPE,
+            Data.DATA1,
+            Data.DATA2,
+            Data.DATA4,
+        )
+    val types =
+        arrayOf(
+            Phone.CONTENT_ITEM_TYPE,
+            Event.CONTENT_ITEM_TYPE,
+            Email.CONTENT_ITEM_TYPE,
+            Nickname.CONTENT_ITEM_TYPE,
+            Organization.CONTENT_ITEM_TYPE,
+            StructuredName.CONTENT_ITEM_TYPE,
+        )
     requireNotNull(
             contentResolver.query(
                 Data.CONTENT_URI,
                 fields,
-                "${Data.MIMETYPE} IN (?,?,?)",
+                "${Data.MIMETYPE} IN (?,?,?,?,?,?)",
                 types,
                 "${Data.DISPLAY_NAME_PRIMARY} COLLATE LOCALIZED ASC",
             )
         )
         .use { cursor ->
             while (cursor.moveToNext()) {
-                val id = cursor.getLong(0)
-                val value = cursor.getString(3) ?: continue
-                val old = map[id] ?: SpareContact(name = cursor.getString(1) ?: value)
+                val id = -cursor.getLong(0)
+                val value = cursor.getString(3).orEmpty()
+                val old =
+                    map.getOrPut(id) {
+                        SpareContact(
+                            id = id,
+                            name = cursor.getString(1) ?: value,
+                            category = "Phone contact",
+                        )
+                    }
                 when (cursor.getString(2)) {
+                    Nickname.CONTENT_ITEM_TYPE -> map[id] = old.copy(nickname = value)
+                    Organization.CONTENT_ITEM_TYPE ->
+                        map[id] =
+                            old.copy(job = cursor.getString(5)?.takeIf { it.isNotBlank() } ?: value)
                     Phone.CONTENT_ITEM_TYPE ->
                         map[id] =
                             old.copy(phone = (old.numbers + value).distinct().joinToString("\n"))

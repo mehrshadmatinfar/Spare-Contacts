@@ -103,6 +103,8 @@ object ContactCsv {
                 people.add(
                     SpareContact(
                             name = name,
+                            nickname = col("nickname", "nick name"),
+                            job = col("job title", "organization title", "title", "occupation"),
                             email = email,
                             phone = numbers.joinToString("\n"),
                             category =

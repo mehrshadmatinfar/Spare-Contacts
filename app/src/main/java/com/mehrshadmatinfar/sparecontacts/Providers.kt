@@ -33,6 +33,12 @@ fun Context.record(provider: String, message: String) {
 fun diagnostic(e: Exception) =
     when (e) {
         is ProviderFailure -> e.reason
+        is javax.mail.AuthenticationFailedException ->
+            "IMAP login failed. Check the username, app password and IMAP access."
+        is javax.mail.MessagingException ->
+            if (e.cause is SSLException)
+                "IMAP certificate error. Check the server name and certificate."
+            else "IMAP unavailable. Verify the TLS host, port and provider settings."
         is SSLException -> "TLS error. Check the server certificate and device clock."
         is UnknownHostException -> "Host not found. Check the address and internet connection."
         is SocketTimeoutException -> "Request timed out. Try again on a stable network."
@@ -51,17 +57,25 @@ object Providers {
             .build()
     private const val AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0/"
 
-    private fun request(req: Request, poll: Boolean = false): String {
+    internal fun request(req: Request, poll: Boolean = false): String {
         client.newCall(req).execute().use { response ->
             if (response.isSuccessful || (poll && response.code == 400))
                 return requireNotNull(response.body).byteStream().limited().decodeToString()
+            if (response.code == 401 && req.url.encodedPath.endsWith("/Exchange.asmx", true)) {
+                val schemes = response.challenges().map { it.scheme.lowercase() }
+                val advice =
+                    if ("basic" !in schemes && schemes.isNotEmpty())
+                        "The server requires a different sign-in method. Ask IT about EWS access."
+                    else "Check your Exchange username, password and permission to use EWS."
+                throw ProviderFailure("HTTP 401. $advice")
+            }
             val advice =
                 when (response.code) {
                     400 -> "Check the client ID, requested permissions or server URL."
                     401 -> "Sign in again or check your app password."
-                    403 -> "Contact access was denied. Check your organization’s policy."
+                    403 -> "Access denied. Check your organization’s policy."
                     404,
-                    405 -> "Use the exact address book collection URL."
+                    405 -> "Check the service address with your provider."
                     429 -> "Too many requests. Retry later."
                     in 300..399 -> "Redirect blocked. Use the final HTTPS URL."
                     else -> "Check that this server supports the selected service."
@@ -123,13 +137,20 @@ object Providers {
         return json
     }
 
-    suspend fun microsoft(id: String, show: suspend (DeviceCode?) -> Unit): List<SpareContact> {
+    suspend fun microsoft(id: String, show: suspend (DeviceCode?) -> Unit): List<SpareContact> =
+        graph(token(id, "Contacts.Read", show))
+
+    internal suspend fun token(
+        id: String,
+        permission: String,
+        show: suspend (DeviceCode?) -> Unit,
+    ): String {
         val device =
             auth(
                 "devicecode",
                 FormBody.Builder()
                     .add("client_id", id)
-                    .add("scope", "https://graph.microsoft.com/Contacts.Read")
+                    .add("scope", "https://graph.microsoft.com/$permission")
                     .build(),
             )
         val url = device.getString("verification_uri").toHttpUrl()
@@ -159,7 +180,7 @@ object Providers {
                 )
             if (token.has("access_token")) {
                 show(null)
-                return graph(token.getString("access_token"))
+                return token.getString("access_token")
             }
             if (token.optString("error") == "slow_down") interval += 5
         }
@@ -169,7 +190,7 @@ object Providers {
     private suspend fun graph(token: String): List<SpareContact> {
         val contacts = mutableListOf<SpareContact>()
         var url =
-            "https://graph.microsoft.com/v1.0/me/contacts?\$top=100&\$select=displayName,mobilePhone,businessPhones,homePhones,emailAddresses,birthday"
+            "https://graph.microsoft.com/v1.0/me/contacts?\$top=100&\$select=displayName,mobilePhone,businessPhones,homePhones,emailAddresses,birthday,jobTitle,nickName"
         var pages = 0
         while (url.isNotBlank()) {
             currentCoroutineContext().ensureActive()
@@ -209,6 +230,9 @@ object Providers {
                     contacts +=
                         SpareContact(
                                 name = title,
+                                nickname =
+                                    if (o.isNull("nickName")) "" else o.getString("nickName"),
+                                job = if (o.isNull("jobTitle")) "" else o.getString("jobTitle"),
                                 phone = phones.distinct().joinToString("\n"),
                                 email = email,
                             )

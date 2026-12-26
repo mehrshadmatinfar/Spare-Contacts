@@ -1,12 +1,16 @@
 <resources>
     <string name="app_name">Spare Contacts</string>
-    <string name="jalali_widget">Birthdays · Jalali</string>
-    <string name="miladi_widget">Birthdays · Miladi</string>
+    <string name="jalali_widget">Birthdays · Jalali 4 × 1</string>
+    <string name="miladi_widget">Birthdays · Miladi 4 × 1</string>
     <string name="widget_description">Upcoming birthdays with photos. Resize for more or fewer contacts.</string>
-    <string name="empty">Add a birthday in Spare Contacts</string>
+    <string name="empty">No birthdays</string>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/surface</item>
         <item name="android:windowLightStatusBar">@bool/light</item>
         <item name="android:colorAccent">#1664CB</item>
     </style>
+    <string name="jalali_widget_single">Birthdays · Jalali 1 × 1</string>
+    <string name="miladi_widget_single">Birthdays · Miladi 1 × 1</string>
+    <string name="jalali_widget_pair">Birthdays · Jalali 2 × 1</string>
+    <string name="miladi_widget_pair">Birthdays · Miladi 2 × 1</string>
 </resources>

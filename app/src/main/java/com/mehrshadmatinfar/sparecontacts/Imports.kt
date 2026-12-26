@@ -1,6 +1,5 @@
 package com.mehrshadmatinfar.sparecontacts
 
-import android.Manifest
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
@@ -28,14 +27,6 @@ fun Imports(vm: Book) {
     var server by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
     var id by remember { mutableStateOf(ctx.settings.getString("clientId", "").orEmpty()) }
-    val permission =
-        rememberLauncherForActivityResult(RequestPermission()) { allowed ->
-            if (allowed)
-                vm.runTask("Couldn’t read phone contacts. Check permission in Android settings.") {
-                    vm.review(withContext(Dispatchers.IO) { ctx.phoneBook() })
-                }
-            else vm.error = "Contact access was denied. You can still import VCF files."
-        }
     val open =
         rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? ->
             if (uri != null)
@@ -76,9 +67,10 @@ fun Imports(vm: Book) {
                 Option(
                     Icons.Rounded.PhoneAndroid,
                     "Phone contacts",
-                    "Read numbers, birthdays and email addresses",
+                    "View live contacts and birthdays in the Phone tab",
                 ) {
-                    permission.launch(Manifest.permission.READ_CONTACTS)
+                    vm.importing = false
+                    vm.page = Page.Phone
                 }
                 Option(
                     Icons.Rounded.FolderOpen,
@@ -89,6 +81,16 @@ fun Imports(vm: Book) {
                 }
             }
             Section("Email accounts")
+            Panel {
+                Option(
+                    Icons.Rounded.Business,
+                    "Exchange directory and mail",
+                    "Look up work contacts or read your inbox",
+                ) {
+                    vm.importing = false
+                    vm.page = Page.Mail
+                }
+            }
             Panel {
                 Option(
                     Icons.Rounded.Email,

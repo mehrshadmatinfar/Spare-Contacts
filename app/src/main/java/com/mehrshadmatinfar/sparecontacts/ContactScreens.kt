@@ -130,6 +130,8 @@ fun EditPerson(vm: Book, p: SpareContact, people: List<SpareContact>) {
             }
             Panel {
                 Field("Name", p.name) { vm.draft = p.copy(name = it) }
+                Field("Nickname", p.nickname) { vm.draft = p.copy(nickname = it) }
+                Field("Job", p.job) { vm.draft = p.copy(job = it) }
                 val numbers = p.phone.split("\n")
                 numbers.forEachIndexed { i, n ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -249,7 +251,7 @@ fun Details(vm: Book, p: SpareContact) {
         topBar = {
             Bar("Contact", vm::back) {
                 IconButton({ share = true }) { Icon(Icons.Rounded.Share, "Share") }
-                IconButton({ vm.draft = p }) { Icon(Icons.Rounded.Edit, "Edit") }
+                if (p.id > 0) IconButton({ vm.draft = p }) { Icon(Icons.Rounded.Edit, "Edit") }
             }
         }
     ) { padding ->
@@ -263,6 +265,8 @@ fun Details(vm: Book, p: SpareContact) {
         ) {
             Avatar(p, 102.dp)
             Text(p.name, style = type.headlineMedium, fontWeight = FontWeight.Bold)
+            if (p.nickname.isNotBlank()) Text(p.nickname, style = type.titleMedium)
+            if (p.job.isNotBlank()) Text(p.job, color = colors.onSurfaceVariant)
             Text((if (p.favorite) "★  " else "") + p.category, color = colors.primary)
             p.numbers.forEach { n ->
                 Panel {
@@ -328,7 +332,8 @@ fun Details(vm: Book, p: SpareContact) {
                     Text("Notes", style = type.titleMedium)
                     Text(p.notes)
                 }
-            TextButton({ delete = true }) { Text("Delete contact", color = colors.error) }
+            if (p.id > 0)
+                TextButton({ delete = true }) { Text("Delete contact", color = colors.error) }
         }
     }
     if (delete)
@@ -394,11 +399,11 @@ fun Dates(vm: Book, people: List<SpareContact>) {
             item {
                 Empty(
                     "No birthdays yet",
-                    "Open a contact and add a birthday, or import birthdays from your phone.",
+                    "Add a birthday to a spare contact or link your phone contacts.",
                     Icons.Rounded.Cake,
-                    "Import contacts",
+                    "Phone contacts",
                 ) {
-                    vm.importing = true
+                    vm.page = Page.Phone
                 }
             }
         else {
@@ -417,7 +422,7 @@ fun Dates(vm: Book, people: List<SpareContact>) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Avatar(e.person)
+                        Avatar(e.person, if (e.days == 0L) 56.dp else 48.dp, gold = false)
                         Column(Modifier.weight(1f)) {
                             Text(
                                 e.person.name,
@@ -425,7 +430,10 @@ fun Dates(vm: Book, people: List<SpareContact>) {
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(date.label(), style = type.bodyMedium)
+                            Text(
+                                date.label() + if (e.person.id < 0) " · Phone" else "",
+                                style = type.bodyMedium,
+                            )
                             if (b.year == null)
                                 Text("Based on ${b.type.label}", style = type.bodySmall)
                             else {

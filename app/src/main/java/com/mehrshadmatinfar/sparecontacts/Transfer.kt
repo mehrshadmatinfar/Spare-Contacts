@@ -25,6 +25,8 @@ fun SpareContact.withBirthday(b: Birthday?) =
 fun SpareContact.clean() =
     copy(
             name = name.trim(),
+            nickname = nickname.trim(),
+            job = job.trim(),
             phone = numbers.joinToString("\n"),
             email = email.trim(),
             category = category.trim().ifBlank { "Other" },
@@ -35,6 +37,8 @@ fun SpareContact.clean() =
             require(
                 it.name.isNotBlank() &&
                     it.name.length <= 512 &&
+                    it.nickname.length <= 512 &&
+                    it.job.length <= 512 &&
                     it.phone.length <= 4096 &&
                     it.email.length <= 2048 &&
                     it.category.length <= 256 &&
@@ -78,6 +82,8 @@ object Transfer {
             val obj =
                 JSONObject()
                     .put("name", c.name)
+                    .put("nickname", c.nickname)
+                    .put("job", c.job)
                     .put("phone", c.phone)
                     .put("email", c.email)
                     .put("category", c.category)
@@ -130,6 +136,8 @@ object Transfer {
             val person =
                 SpareContact(
                         name = o.getString("name"),
+                        nickname = o.optString("nickname"),
+                        job = o.optString("job"),
                         phone = o.optString("phone"),
                         email = o.optString("email"),
                         category = o.optString("category"),
@@ -190,6 +198,8 @@ object Transfer {
         field("BEGIN", "VCARD")
         field("VERSION", "3.0")
         field("FN", escape(c.name))
+        field("NICKNAME", escape(c.nickname))
+        field("TITLE", escape(c.job))
         field("N", escape(c.name) + ";;;;")
         c.numbers.forEach { field("TEL", escape(it)) }
         field("EMAIL", escape(c.email))
@@ -232,6 +242,8 @@ object Transfer {
                             result +=
                                 SpareContact(
                                         name = name,
+                                        nickname = value("NICKNAME"),
+                                        job = value("TITLE"),
                                         phone = phones.joinToString("\n"),
                                         email = value("EMAIL"),
                                         category = value("CATEGORIES"),
@@ -246,6 +258,8 @@ object Transfer {
                     }
                 "N",
                 "FN",
+                "NICKNAME",
+                "TITLE",
                 "TEL",
                 "EMAIL",
                 "CATEGORIES",
@@ -258,4 +272,20 @@ object Transfer {
         }
         return result
     }
+}
+
+/** Normalize only the phone query. Never join digits across two distinct numbers. */
+fun SpareContact.matchesSearch(query: String): Boolean {
+    val q = query.trim().latinDigits()
+    if (q.isBlank()) return true
+    if (
+        listOf(name, nickname, job, email, category, telegram, instagram, notes).any {
+            it.contains(q, true)
+        }
+    )
+        return true
+    if (q.any { !it.isDigit() && it !in "+()-. " }) return false
+    val digits = q.filter(Char::isDigit)
+    return digits.isNotEmpty() &&
+        numbers.any { it.latinDigits().filter(Char::isDigit).contains(digits) }
 }

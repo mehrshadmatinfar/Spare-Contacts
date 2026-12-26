@@ -3,4 +3,5 @@
     <color name="ink">#162339</color>
     <color name="blue">#1257B5</color>
     <bool name="light">true</bool>
+    <color name="birthday_today">#DCEAFF</color>
 </resources>

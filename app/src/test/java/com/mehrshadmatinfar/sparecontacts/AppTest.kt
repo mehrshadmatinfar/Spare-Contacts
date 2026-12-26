@@ -40,15 +40,24 @@ class AppTest {
     fun addEditAndDeleteWithoutContactsPermission() {
         ui.onNodeWithText("Add contact", useUnmergedTree = true).performClick()
         ui.onNodeWithText("Name").performTextInput("Demo Haircut")
+        ui.onNodeWithText("Nickname").performTextInput("Demo")
+        ui.onNodeWithText("Job").performTextInput("Stylist")
         ui.onNodeWithText("Phone").performTextInput("+441234567890")
         ui.onNodeWithText("Save").performClick()
-        ui.waitUntil(15000) { ui.onAllNodesWithText("Demo Haircut").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(15000) {
+            ui.onAllNodesWithText("Demo Haircut").fetchSemanticsNodes().isNotEmpty()
+        }
         ui.onNodeWithText("Demo Haircut").performClick()
         ui.onNodeWithText("WhatsApp").assertExists()
+        ui.onNodeWithText("Stylist").assertExists()
+        ui.onNodeWithText("Demo").assertExists()
         ui.onNodeWithContentDescription("Edit").performClick()
         ui.onNodeWithText("Demo Haircut").performTextReplacement("Studio")
         ui.onNodeWithText("Save").performClick()
         ui.waitUntil(15000) { ui.onAllNodesWithText("Studio").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(15000) {
+            ui.onAllNodesWithText("Delete contact").fetchSemanticsNodes().isNotEmpty()
+        }
         ui.onNodeWithText("Delete contact").performScrollTo().performClick()
         ui.onNodeWithText("Delete").performClick()
         ui.waitUntil(15000) {
@@ -80,18 +89,28 @@ class AppTest {
             )
         }
         ui.waitUntil(15000) { ui.onAllNodesWithText("Arman").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(10000) { ui.runOnIdle { !vm.busy } }
         capture("contacts")
         ui.onNodeWithTag("tab-Settings").performClick()
-        ui.onNodeWithText("Dark").performClick()
-        ui.runOnIdle { assertEquals("Dark", ui.activity.settings.getString("mode", "")) }
+        ui.onNodeWithText("Dark")
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        ui.runOnIdle {
+            assertSame(ui.activity.application, vm.getApplication<android.app.Application>())
+            assertEquals(Mode.Dark, vm.mode)
+            assertEquals("Dark", ui.activity.settings.getString("mode", ""))
+        }
         ui.onNodeWithTag("tab-Dates").performClick()
         ui.onNodeWithText("Today").assertExists()
         capture("birthdays")
         ui.onNodeWithText("Jalali").performClick()
         ui.onNodeWithText("Upcoming · Jalali").assertExists()
         ui.onNodeWithTag("tab-Settings").performClick()
-        ui.onNodeWithText("Light").performClick()
-        ui.runOnIdle { assertEquals("Light", ui.activity.settings.getString("mode", "")) }
+        ui.onNodeWithText("Light")
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        ui.runOnIdle {
+            assertEquals(Mode.Light, vm.mode)
+            assertEquals("Light", ui.activity.settings.getString("mode", ""))
+        }
     }
 
     @Test
@@ -99,14 +118,25 @@ class AppTest {
         val today = LocalDate.of(2026, 1, 17)
         val people =
             (1..8).map { i ->
-                SpareContact(id = i.toLong(), name = "Guest $i")
+                SpareContact(
+                        id = i.toLong(),
+                        name =
+                            listOf("Mina Karimi", "Arman Moradi", "Sara Nazari", "Kian Kamali")
+                                .getOrNull(i - 1) ?: "Guest $i",
+                    )
                     .withBirthday(Birthday(CalendarType.GREGORIAN, 2000, 1, 16 + i))
             }
         ui.runOnIdle {
             for (calendar in CalendarType.entries) {
                 val events = upcoming(people, today, calendar)
                 for ((width, height, count) in
-                    listOf(Triple(275, 64, 4), Triple(132, 64, 2), Triple(275, 140, 8))) {
+                    listOf(
+                        Triple(58, 60, 1),
+                        Triple(320, 80, 4),
+                        Triple(275, 64, 4),
+                        Triple(132, 64, 2),
+                        Triple(275, 140, 8),
+                    )) {
                     val parent = android.widget.FrameLayout(ui.activity)
                     val widget =
                         renderWidget(ui.activity, calendar, events, width, height)
@@ -114,6 +144,43 @@ class AppTest {
                     val top = widget.findViewById<android.widget.LinearLayout>(R.id.top)
                     val bottom = widget.findViewById<android.widget.LinearLayout>(R.id.bottom)
                     assertEquals(count, top.childCount + bottom.childCount)
+                    fun px(dp: Int) = (dp * ui.activity.resources.displayMetrics.density).toInt()
+                    fun exact(dp: Int) =
+                        android.view.View.MeasureSpec.makeMeasureSpec(
+                            px(dp),
+                            android.view.View.MeasureSpec.EXACTLY,
+                        )
+                    widget.measure(exact(width), exact(height))
+                    widget.layout(0, 0, px(width), px(height))
+                    for (i in 0 until top.childCount) {
+                        val person = top.getChildAt(i)
+                        assertTrue(person.height > 0)
+                        val photo = person.findViewById<android.widget.ImageView>(R.id.photo)
+                        assertTrue(photo.height > 0 && photo.drawable != null)
+                    }
+                    if (calendar == CalendarType.GREGORIAN && width >= 275) {
+                        assertTrue(top.getChildAt(0).height > top.getChildAt(1).height)
+                        assertEquals(
+                            "26",
+                            top.getChildAt(0)
+                                .findViewById<android.widget.TextView>(R.id.age)
+                                .text
+                                .toString(),
+                        )
+                    }
+                    if (calendar == CalendarType.GREGORIAN && width != 275)
+                        System.getenv("SPARE_SNAPSHOTS")?.let { folder ->
+                            val bitmap =
+                                Bitmap.createBitmap(
+                                    px(width) * 2,
+                                    px(height) * 2,
+                                    Bitmap.Config.ARGB_8888,
+                                )
+                            widget.draw(android.graphics.Canvas(bitmap).apply { scale(2f, 2f) })
+                            File(folder, "widget-$count.png").outputStream().use {
+                                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                            }
+                        }
                     assertEquals(
                         events.first().person.name,
                         top.getChildAt(0)
@@ -129,5 +196,93 @@ class AppTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun providerChooserAndDirectorySetup() {
+        ui.onNodeWithTag("tab-Mail").performClick()
+        ui.onNodeWithText("Set up email").assertIsDisplayed()
+        capture("email")
+        ui.onNodeWithText("Exchange and Office 365").performClick()
+        ui.onNodeWithText("Enter your email address").assertExists()
+        ui.onNode(hasSetTextAction()).performTextInput("sam@example.org")
+        ui.onNodeWithText("Next").performClick()
+        ui.onNodeWithText("OWA or EWS address")
+            .performTextInput("https://work.example.org/owa/#path=/people")
+        ui.onNodeWithText("Connect to https://work.example.org/EWS/Exchange.asmx").assertExists()
+        ui.onNodeWithText("Search directory").assertIsNotEnabled()
+        capture("exchange")
+        ui.onNodeWithText("Inbox").performClick()
+        ui.onNodeWithText("Download inbox").assertIsNotEnabled()
+        ui.onNodeWithText("Close").performClick()
+        ui.onNodeWithText("Set up email").assertExists()
+    }
+
+    @Test
+    fun phonePhotosStaySeparateAndRefresh() {
+        val app = ui.activity.application
+        val fake =
+            ui.runOnIdle {
+                org.robolectric.Robolectric.buildContentProvider(TestPhoneProvider::class.java)
+                    .create(android.provider.ContactsContract.AUTHORITY)
+                    .get()
+            }
+        fun photo(color: Int) =
+            java.io
+                .ByteArrayOutputStream()
+                .also { out ->
+                    Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888)
+                        .apply { eraseColor(color) }
+                        .compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                .toByteArray()
+        val vm =
+            ui.runOnIdle {
+                org.robolectric.Shadows.shadowOf(app)
+                    .grantPermissions(android.Manifest.permission.READ_CONTACTS)
+
+                fake.bytes = photo(android.graphics.Color.BLUE)
+                ViewModelProvider(ui.activity)[Book::class.java].also { it.phone.link(true) }
+            }
+        assertTrue(app.phoneLinked)
+        assertEquals(1, app.phoneBook().size)
+        ui.waitUntil(10000) {
+            ui.runOnIdle { vm.phone.people.size == 1 || vm.phone.problem != null }
+        }
+        assertNull(vm.phone.problem)
+        val p = vm.phone.people.single()
+        assertEquals(-1L, p.id)
+        assertEquals("Nick", p.nickname)
+        assertEquals("Author", p.job)
+        assertEquals(2001, p.birthYear)
+        assertEquals(android.graphics.Color.BLUE, app.avatarBitmap(p, 100)?.getPixel(10, 10))
+        ui.onNodeWithText("Phone only").assertDoesNotExist()
+        ui.onNodeWithTag("tab-Phone").performClick()
+        ui.onNodeWithText("Phone only").performClick()
+        ui.onNodeWithContentDescription("Edit").assertDoesNotExist()
+        ui.onNodeWithText("Delete contact").assertDoesNotExist()
+        val revision = vm.phone.revision
+        ui.runOnIdle {
+            fake.display = "Changed"
+            fake.bytes = photo(android.graphics.Color.RED)
+            app.contentResolver.notifyChange(
+                android.provider.ContactsContract.Data.CONTENT_URI,
+                null,
+            )
+        }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        ui.waitUntil(10000) { ui.runOnIdle { vm.phone.revision > revision } }
+        assertEquals(android.graphics.Color.RED, app.avatarBitmap(p, 100)?.getPixel(10, 10))
+        ui.onNodeWithText("Changed").assertExists()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithTag("tab-Dates").performClick()
+        ui.onNodeWithText("Changed").assertExists()
+        ui.onNodeWithTag("tab-Phone").performClick()
+        ui.onNodeWithText("Disconnect").performClick()
+        ui.onNodeWithText("Link phone contacts").assertExists()
+        assertTrue(vm.phone.people.isEmpty())
+        assertTrue(vm.people.value.isEmpty())
+        assertNull(app.avatarBitmap(p, 100))
     }
 }

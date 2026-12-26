@@ -28,6 +28,22 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget"/>
         </receiver>
+        <receiver android:name=".MiladiSingleWidget" android:exported="false" android:label="@string/miladi_widget_single">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_single"/>
+        </receiver>
+        <receiver android:name=".JalaliSingleWidget" android:exported="false" android:label="@string/jalali_widget_single">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_single"/>
+        </receiver>
+        <receiver android:name=".MiladiPairWidget" android:exported="false" android:label="@string/miladi_widget_pair">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pair"/>
+        </receiver>
+        <receiver android:name=".JalaliPairWidget" android:exported="false" android:label="@string/jalali_widget_pair">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pair"/>
+        </receiver>
         <receiver android:name=".CalendarReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.TIME_SET"/>

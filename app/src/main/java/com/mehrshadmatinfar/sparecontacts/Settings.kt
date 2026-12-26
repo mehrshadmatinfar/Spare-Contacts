@@ -87,7 +87,7 @@ fun Settings(vm: Book, people: List<SpareContact>) {
                 vm.update(type = CalendarType.entries[it])
             }
             Text(
-                "Used for new birthdays and reminders. Both widgets work independently.",
+                "Used for new birthdays and reminders. Widget calendars are independent.",
                 style = type.bodySmall,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -107,7 +107,7 @@ fun Settings(vm: Book, people: List<SpareContact>) {
             HorizontalDivider()
             Text("Home screen widgets", style = type.titleMedium)
             Text(
-                "Long-press your home screen and open Widgets. Choose Spare Contacts, then Jalali or Miladi. The 4 × 1 layout shows four upcoming birthdays. Photos and names are visible on your home screen.",
+                "Long-press your home screen and open Widgets. Choose Spare Contacts, then Jalali or Miladi. Choose 1 × 1, 2 × 1 or 4 × 1. Today’s birthdays stand out. Photos and names are visible on your home screen.",
                 style = type.bodySmall,
             )
         }
@@ -262,8 +262,7 @@ fun Preview(vm: Book, list: List<SpareContact>, existing: List<SpareContact>) {
         remember(list, query, emails) {
             list.indices.filter { i ->
                 val p = list[i]
-                (!emails || p.email.isNotBlank()) &&
-                    listOf(p.name, p.phone, p.email).any { it.contains(query, true) }
+                (!emails || p.email.isNotBlank()) && p.matchesSearch(query)
             }
         }
     Scaffold(
@@ -329,6 +328,7 @@ fun Preview(vm: Book, list: List<SpareContact>, existing: List<SpareContact>) {
                                 listOfNotNull(
                                         p.phone.replace("\n", ", "),
                                         p.email,
+                                        p.job,
                                         p.birthday?.label(),
                                     )
                                     .filter(String::isNotBlank)
