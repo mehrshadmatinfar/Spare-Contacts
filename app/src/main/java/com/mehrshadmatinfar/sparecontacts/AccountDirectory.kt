@@ -101,7 +101,13 @@ internal fun Context.lookup(source: AccountSource, term: String, mode: Int): Lis
 }
 
 @Composable
-internal fun AccountDirectory(vm: Book, saved: List<SpareContact>, exit: () -> Unit) {
+internal fun AccountDirectory(
+    vm: Book,
+    saved: List<SpareContact>,
+    profile: CompanyAccount?,
+    link: ((AccountSource) -> Unit)?,
+    exit: () -> Unit,
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var granted by remember {
@@ -132,8 +138,16 @@ internal fun AccountDirectory(vm: Book, saved: List<SpareContact>, exit: () -> U
         if (granted)
             try {
                 val found = withContext(Dispatchers.IO) { ctx.accountSources() }
-                sources = found
-                selected = found.singleOrNull()
+                val eligible =
+                    if (profile == null) found
+                    else
+                        found.filter {
+                            it.id.toString() == profile.endpoint && it.label == profile.login
+                        }
+                sources = eligible
+                selected = eligible.singleOrNull()
+                if (eligible.isEmpty() && profile != null)
+                    message = "Directory unavailable. Link it again in Settings → Accounts."
                 if (found.isEmpty()) {
                     message =
                         "No work directory is exposed to this Android profile. Try an approved server connection."
@@ -150,7 +164,7 @@ internal fun AccountDirectory(vm: Book, saved: List<SpareContact>, exit: () -> U
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(::back) { Text("Back") }
-            LogActions()
+            if (link != null) LogActions()
         }
         val source = selected
         val list = results
@@ -177,7 +191,7 @@ internal fun AccountDirectory(vm: Book, saved: List<SpareContact>, exit: () -> U
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Android account directory", style = type.headlineSmall)
+                Text(profile?.title ?: "Android account directory", style = type.headlineSmall)
                 Text(
                     "Search a directory already provided by an account app on this device. The search goes to the selected provider. Linking Phone is optional."
                 )
@@ -185,19 +199,21 @@ internal fun AccountDirectory(vm: Book, saved: List<SpareContact>, exit: () -> U
                     Button({ permission.launch(Manifest.permission.READ_CONTACTS) }) {
                         Text("Allow contacts access")
                     }
-                sources.orEmpty().forEach { item ->
-                    FilterChip(
-                        item == source,
-                        {
-                            if (!busy) {
-                                selected = item
-                                message = ""
-                            }
-                        },
-                        { Text(item.label) },
-                    )
-                }
-                if (source != null && !busy) {
+                if (link != null)
+                    sources.orEmpty().forEach { item ->
+                        FilterChip(
+                            item == source,
+                            {
+                                if (!busy) {
+                                    selected = item
+                                    message = ""
+                                }
+                            },
+                            { Text(item.label) },
+                        )
+                    }
+                if (link != null && source != null) Button({ link(source) }) { Text("Add account") }
+                else if (source != null && !busy) {
                     if (!source.export) Text("This directory allows viewing only.")
                     Choices(listOf("Email", "Number", "Name only"), mode) {
                         mode = it

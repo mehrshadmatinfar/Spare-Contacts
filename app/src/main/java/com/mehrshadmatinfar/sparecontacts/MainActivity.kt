@@ -76,6 +76,32 @@ class Book(private val app: Application) : AndroidViewModel(app) {
     private val dao = ContactsDatabase.get(app).contacts()
     val people =
         dao.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    internal val accounts = AccountBook(app)
+
+    init {
+        viewModelScope.launch { accounts.load() }
+    }
+
+    var accountsOpen by mutableStateOf(false)
+    internal var restoreProfiles by mutableStateOf<List<CompanyAccount>>(emptyList())
+    var directoryId by mutableStateOf<String?>(null)
+    var directoryResults by mutableStateOf<List<SpareContact>?>(null)
+
+    fun openDirectory(id: String, rows: List<SpareContact>? = null) {
+        accountsOpen = false
+        companyDirectory(false)
+        directoryId = id
+        directoryResults = rows
+    }
+
+    fun manageAccounts() {
+        directoryId = null
+        directoryResults = null
+        companyOpen = false
+        page = Page.Settings
+        accountsOpen = true
+    }
+
     val phone = PhoneDirectory(app, viewModelScope)
 
     override fun onCleared() {
@@ -100,6 +126,8 @@ class Book(private val app: Application) : AndroidViewModel(app) {
     var companyOpen by mutableStateOf(false)
 
     fun companyDirectory(open: Boolean, category: String? = null) {
+        directoryId = null
+        directoryResults = null
         companyOpen = open
         query = ""
         favorites = false
@@ -112,6 +140,9 @@ class Book(private val app: Application) : AndroidViewModel(app) {
 
     fun route(intent: Intent) {
         if (intent.action?.startsWith("birthday.") != true) return
+        accountsOpen = false
+        directoryId = null
+        directoryResults = null
         display = CalendarType.entries.find { it.name == intent.getStringExtra("type") } ?: calendar
         if (companyOpen) companyDirectory(false)
         page = Page.Dates
@@ -121,9 +152,13 @@ class Book(private val app: Application) : AndroidViewModel(app) {
     fun back() {
         when {
             draft != null -> draft = null
-            preview != null -> preview = null
+            preview != null -> {
+                preview = null
+                restoreProfiles = emptyList()
+            }
             importing -> importing = false
             selected != 0L -> selected = 0L
+            accountsOpen -> accountsOpen = false
             page == Page.Mail && companyOpen -> companyDirectory(false)
             else -> page = Page.People
         }
@@ -180,9 +215,11 @@ class Book(private val app: Application) : AndroidViewModel(app) {
             app.refresh()
         }
 
-    fun insert(list: List<SpareContact>) =
-        runTask("The import failed. No changes were made.") {
-            dao.insertAll(list.map { it.clean().copy(id = 0) })
+    fun insert(list: List<SpareContact>, includeAccounts: Boolean = false) =
+        runTask("Import interrupted. Check Accounts and retry any remaining entries.") {
+            val added = if (includeAccounts) accounts.restore(restoreProfiles) else 0
+            if (list.isNotEmpty()) dao.insertAll(list.map { it.clean().copy(id = 0) })
+            restoreProfiles = emptyList()
             preview = null
             importing = false
             page = Page.People
@@ -190,7 +227,7 @@ class Book(private val app: Application) : AndroidViewModel(app) {
             filter = null
             favorites = false
             app.refresh()
-            app.toast("Imported ${list.size} contacts")
+            app.toast("Imported ${list.size} contacts · $added accounts")
         }
 
     fun saveDirectory(list: List<SpareContact>, category: String) =
@@ -212,7 +249,8 @@ class Book(private val app: Application) : AndroidViewModel(app) {
         }
 
     fun review(list: List<SpareContact>) {
-        if (list.isEmpty()) error = "No supported contacts were found." else preview = list
+        if (list.isEmpty() && restoreProfiles.isEmpty()) error = "No supported contacts were found."
+        else preview = list
     }
 }
 
@@ -297,6 +335,7 @@ fun App(vm: Book) {
                 when {
                     preview != null -> Preview(vm, preview, people)
                     vm.importing -> Imports(vm)
+                    vm.accountsOpen -> AccountSettings(vm)
                     draft != null -> EditPerson(vm, draft, people)
                     current != null -> Details(vm, current)
                     else -> Home(vm, people)
@@ -315,7 +354,7 @@ fun App(vm: Book) {
         vm.error?.let { message ->
             AlertDialog(
                 onDismissRequest = { vm.error = null },
-                title = { Text("Spare Contacts") },
+                title = { Text("Spare Contact") },
                 text = { Text(message) },
                 confirmButton = { TextButton({ vm.error = null }) { Text("OK") } },
             )
@@ -355,7 +394,7 @@ private fun Home(vm: Book, people: List<SpareContact>) {
                 for (p in Page.entries) NavigationBarItem(
                     vm.page == p,
                     {
-                        if (vm.companyOpen) vm.companyDirectory(false)
+                        if (vm.companyOpen || vm.directoryId != null) vm.companyDirectory(false)
                         vm.page = p
                     },
                     icon = { Icon(p.icon, null) },

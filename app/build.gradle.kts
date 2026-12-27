@@ -13,11 +13,11 @@ android {
         applicationId = "com.mehrshadmatinfar.sparecontacts"
         val parallelInstall = providers.gradleProperty("parallelInstall").orNull == "true"
         if (parallelInstall) applicationIdSuffix = ".parallel"
-        manifestPlaceholders["launcherTitle"] = if (parallelInstall) "Spare Contacts 1.0.3" else "@string/app_name"
+        manifestPlaceholders["launcherTitle"] = "@string/app_name"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 5
+        versionName = "1.0.4"
     }
     packaging.resources.merges += setOf("META-INF/NOTICE.md", "META-INF/LICENSE.md")
     buildFeatures { compose = true; buildConfig = true }

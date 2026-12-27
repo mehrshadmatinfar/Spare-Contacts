@@ -20,7 +20,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mehrshadmatinfar.sparecontacts.data.SpareContact
@@ -320,10 +319,7 @@ fun Details(vm: Book, p: SpareContact) {
             p.birthday?.let { b ->
                 Panel {
                     Text("Birthday", style = type.titleMedium)
-                    Text(
-                        b.persianSigns(),
-                        style = type.bodyMedium.copy(textDirection = TextDirection.Rtl),
-                    )
+                    Text(b.persianSigns(), style = type.bodyMedium)
                     for (cal in listOf(b.type, b.type.other)) {
                         val anchor = b.convert(cal) ?: continue
                         Text("${cal.label} · ${anchor.label()}", color = colors.primary)
@@ -357,7 +353,7 @@ fun Details(vm: Book, p: SpareContact) {
         AlertDialog(
             onDismissRequest = { delete = false },
             title = { Text("Delete ${p.name}?") },
-            text = { Text("This removes the copy in Spare Contacts only.") },
+            text = { Text("This removes the copy in Spare Contact only.") },
             confirmButton = {
                 TextButton({
                     delete = false
@@ -476,7 +472,7 @@ fun Dates(vm: Book, people: List<SpareContact>) {
                                 )
                                 Text(
                                     b.persianSigns(),
-                                    style = type.bodySmall.copy(textDirection = TextDirection.Rtl),
+                                    style = type.bodySmall,
                                     color = colors.onSurfaceVariant,
                                 )
                                 if (b.year == null)

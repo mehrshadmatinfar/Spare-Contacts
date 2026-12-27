@@ -110,6 +110,7 @@ class AppTest {
         }
         ui.onNodeWithTag("tab-Dates").performClick()
         ui.onNodeWithText("Today").assertExists()
+        ui.onNodeWithText("Gregorian").assertExists()
         capture("birthdays")
         ui.onNodeWithText("Jalali").performClick()
         ui.onNodeWithText("Upcoming · Jalali").assertExists()
@@ -209,24 +210,89 @@ class AppTest {
 
     @Test
     fun providerChooserAndDirectorySetup() {
+        val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[Book::class.java] }
+        ui.waitUntil(10000) { ui.runOnIdle { !vm.accounts.loading } }
         ui.onNodeWithTag("tab-Mail").performClick()
-        ui.onNodeWithText("ActiveSync").assertIsDisplayed()
+        ui.onNodeWithText("ActiveSync").assertDoesNotExist()
+        ui.onNodeWithText("No connected accounts").assertIsDisplayed()
         capture("directory")
+        ui.onNodeWithTag("tab-Settings").performClick()
+        capture("settings")
+        ui.onNodeWithText("Accounts").performClick()
+        ui.onNodeWithText("Add account").performClick()
+        ui.onNodeWithText("ActiveSync").assertIsDisplayed()
+        capture("account-services")
         ui.onNodeWithText("ActiveSync").performClick()
+        ui.onNodeWithText("Account name").performTextInput("Team")
+        ui.onNodeWithContentDescription("Home").performClick()
         ui.onNodeWithText("Server or webmail URL")
+            .performScrollTo()
             .performTextInput("https://work.example.org/owa/#path=/people")
         ui.onNodeWithText("Connect to https://work.example.org/Microsoft-Server-ActiveSync")
             .assertExists()
-        ui.onNodeWithText("12.1").performClick()
-        ui.onNodeWithText("Search directory").assertIsNotEnabled()
-        ui.onNodeWithText("Personal contacts").performClick()
-        ui.onNodeWithText("Download contacts").assertIsNotEnabled()
-        ui.onNodeWithText("Methods").performClick()
+        ui.onNodeWithText("12.1").performScrollTo().performClick()
+        ui.onNodeWithText("Sign in").assertIsNotEnabled()
+        ui.onNodeWithText("Personal contacts").performScrollTo().performClick()
+        ui.onNodeWithText("Sign in").assertIsNotEnabled()
+        ui.onNodeWithText("Back").performClick()
         ui.onNodeWithText("Exchange Web Services").performClick()
-        ui.onNodeWithText("Server or webmail URL").performTextInput("https://work.example.org/owa/")
+        ui.onNodeWithText("Server or webmail URL")
+            .performScrollTo()
+            .performTextInput("https://work.example.org/owa/")
         ui.onNodeWithText("Connect to https://work.example.org/EWS/Exchange.asmx").assertExists()
         ui.onNodeWithText("Inbox").assertDoesNotExist()
         capture("ews")
+    }
+
+    @Test
+    fun directoryUsesConnectedAccountWithoutAskingForCredentials() {
+        val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[Book::class.java] }
+        val profile =
+            CompanyAccount(
+                "https://work.example.org/Microsoft-Server-ActiveSync",
+                "test@example.org",
+                "",
+                "example",
+                "14.1",
+                name = "Team",
+            )
+        ui.runOnIdle {
+            ui.activity.setContent {
+                androidx.compose.material3.MaterialTheme {
+                    ConnectDirectory(vm, Method.Active, emptyList(), profile, false, {})
+                }
+            }
+        }
+        ui.onNodeWithText("Team").assertExists()
+        ui.onNodeWithText("Server or webmail URL").assertDoesNotExist()
+        ui.onNodeWithText("Password").assertDoesNotExist()
+        ui.onNodeWithText("Name, alias or email").performTextInput("Alex")
+        ui.onNodeWithText("Search directory").assertIsEnabled()
+        ui.onNodeWithText("Personal contacts").performClick()
+        ui.onNodeWithText("Download contacts").assertIsEnabled()
+    }
+
+    @Test
+    fun accountOnlyRestoreHasAReviewStep() {
+        val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[Book::class.java] }
+        ui.waitUntil(10000) { ui.runOnIdle { !vm.accounts.loading } }
+        val profile =
+            CompanyAccount(
+                "https://work.example.org/Microsoft-Server-ActiveSync",
+                "test@example.org",
+                "",
+                "",
+                "14.1",
+                name = "Sample",
+            )
+        ui.runOnIdle {
+            vm.restoreProfiles = listOf(profile)
+            vm.review(emptyList())
+        }
+        ui.onNodeWithText("Sample").assertExists()
+        ui.onNodeWithText("Restore 1 account").assertIsEnabled()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.runOnIdle { assertTrue(vm.restoreProfiles.isEmpty()) }
     }
 
     @Test

@@ -1,4 +1,4 @@
-# How Spare Contacts works
+# How Spare Contact works
 
 ## Privacy boundary
 
@@ -26,7 +26,8 @@ A system dialer, SMS composer, social app, browser, file provider or share recip
 | AccountDirectory.kt | Search Android directory providers and enforce their export policy |
 | ContactMerge.kt | Duplicate filtering, source selection and category matching |
 | PhoneDirectory.kt | Optional phone link, change observation and thumbnail invalidation |
-| CompanyAccount.kt | Optional per-method encrypted login in app-private storage |
+| Accounts.kt | Account settings, sign-in routes, icons and profile management |
+| CompanyAccount.kt | Encrypted account profiles, legacy aliases and in-memory sessions |
 | MailPage.kt | Contact sources, directory results, category saves and redacted diagnostics |
 | Exchange.kt | OWA address handling, EWS directory lookup and paged personal contacts |
 | Mailbox.kt | Exchange ActiveSync contact commands and bounded WBXML parsing |
@@ -35,11 +36,11 @@ A system dialer, SMS composer, social app, browser, file provider or share recip
 
 ## Birthdays
 
-The traditional year animal uses a 12-year cycle with 1399 as the year of the rat. Month signs follow the twelve Jalali months from حمل through حوت. A complete Miladi birthday is converted to Jalali before lookup.
+The traditional year animal uses a 12-year cycle with 1399 as the year of the rat. Month signs follow the twelve Jalali months from Aries through Pisces. A complete Gregorian birthday is converted to Jalali before lookup.
 
 Store the entered calendar, month and day, with an optional year. Convert a complete birth **date** once to establish the month and day in the other calendar. For each calendar, find the first anniversary on or after the local civil date. Compare local dates without midnight timestamps or fixed 365-day offsets. In shorter years February 29 falls on February 28, and Esfand 30 falls on Esfand 29. The original remains intact. Without a year, both views follow the entered calendar because the other anniversary cannot be determined uniquely.
 
-For example, 1 Farvardin 1403 was March 20, 2024. In 2025 the Miladi anniversary is March 20 and the Jalali anniversary is March 21. Widgets for each calendar may therefore show different orders. The reminder setting selects one calendar to prevent double alerts.
+For example, 1 Farvardin 1403 was March 20, 2024. In 2025 the Gregorian anniversary is March 20 and the Jalali anniversary is March 21. Widgets for each calendar may therefore show different orders. The reminder setting selects one calendar to prevent double alerts.
 
 The date engine uses a bounded civil leap schedule anchored to Nowruz 1403. It was checked against the [leap-year data](https://github.com/persian-calendar/calendar/blob/main/src/test/resources/leaps.txt) in the [calendar module used by Persian Calendar](https://github.com/persian-calendar/persian-calendar/blob/main/.gitmodules). No GPL application source is bundled. This implementation is designed for modern birthdays, not ancient dates or astronomical predictions.
 
@@ -51,14 +52,16 @@ Each calendar registers three providers. The 1 × 1 and 2 × 1 widgets use compa
 
 1. Register a public client in [Microsoft Entra](https://entra.microsoft.com/). Select the account types you support. To use both organizational and personal accounts, choose the multitenant option that includes personal Microsoft accounts.
 2. Under Authentication, allow public client flows. Under API permissions, grant delegated Microsoft Graph **Contacts.Read** for contact import or **User.ReadBasic.All** for organization search and listing. Each action requests its own permission. A tenant may require administrator consent or disallow the device code flow.
-3. Open Directory → Microsoft Graph and select Personal, Search or Organization. Enter the Application (client) ID. Never enter a client secret.
+3. Open Settings → Accounts → Add account → Microsoft Graph and select Personal, Search or Organization. Enter an account name and the Application (client) ID. Never enter a client secret.
 4. Use the displayed code only on Microsoft’s verification page. Check the app name and permission, approve, then return to the app. Review contacts before importing.
 
-The app stores the public application ID locally. It holds the access token in memory while reading the default contacts folder through [Microsoft Graph](https://learn.microsoft.com/graph/api/user-list-contacts). It checks the origin of pagination links and disables automatic redirects. Organization access uses the [users endpoint](https://learn.microsoft.com/graph/api/user-list-users) with basic fields only. Search takes the first 100 matches. Full downloads follow pagination with a 100-page limit. No flow requests a refresh token or access to mail. See [device authorization](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-device-code).
+The app stores the public application ID locally. It holds the access token in memory for the selected operation. It reads the personal contacts folder through [Microsoft Graph](https://learn.microsoft.com/graph/api/user-list-contacts). It checks the origin of pagination links and disables automatic redirects. Organization access uses the [users endpoint](https://learn.microsoft.com/graph/api/user-list-users) with basic fields only. Search takes the first 100 matches. Full downloads follow pagination with a 100-page limit. No flow requests a refresh token or access to mail. See [device authorization](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-device-code).
 
 ### Saved connections
 
-The Directory forms can remember one account per Basic-authentication method after a successful operation. Android Keystore generates a separate AES-256 key for each method. The app stores the encrypted profile and the provider-generated 12-byte IV in private preferences using AES-GCM. It never falls back to plaintext. The endpoint and identity are locked together while a saved account is active. Forgetting removes the encrypted record and its key. A saved account can be used by anyone with access to the unlocked app. Microsoft Graph tokens are temporary.
+Settings owns sign-in. A successful directory check, address book read or Microsoft sign-in creates the profile. Each new profile has a UUID and an Android Keystore AES-256 key. The original Active, Ews and Dav aliases from 1.0.3 remain readable. A record holds its server, identity, protocol, operation, display name and icon or square JPEG. AES-GCM uses a fresh provider-generated 12-byte IV. Private preferences hold the encrypted record. There is no plaintext fallback.
+
+Directory shows usable profiles and the offline company list. Changing a server or login requires entering fresh credentials in Settings. Removing the account deletes the local record and key. Microsoft access tokens remain in memory until removed or the process ends. A Graph HTTP 401 clears the session. Anyone using the unlocked app can use stored logins.
 
 ### Android account directory
 
@@ -83,7 +86,8 @@ The log keeps up to 30 recent connection results with time, provider and a prede
 
 ## File formats
 
-* Full JSON version 1 includes all supported contact fields and JPEG thumbnails. Local row IDs are reassigned on import. Device preferences, account credentials, and logs are outside the backup.
+* Full JSON version 1 includes all supported contact fields and JPEG thumbnails. Local row IDs are reassigned on import. Plain JSON never carries app account records. Device preferences and logs are excluded.
+* Only encrypted backups can contain the optional accounts array, limited to 100 profiles. Include saved passwords only by explicit choice. The importer ignores account fields in plain files. It checks the service address, assigns fresh local identifiers, skips existing profiles and uses new device keys. Graph tokens and Android directory bindings are never restored. Each account is saved separately before contact insertion. A retry skips successfully restored accounts.
 * An encrypted .spare file stores the seven-byte SPARE01 header, a random 16-byte salt, a random 12-byte nonce, then AES-256-GCM ciphertext and a 128-bit authentication tag. The header is authenticated. PBKDF2-HMAC-SHA256 uses 600,000 iterations. Use a strong unique passphrase. The app cannot reset it.
 * CSV import supports English column names from common Google and Outlook exports, UTF-8, comma or semicolon delimiters and quoted fields. Birthdays may use ISO dates or US month/day/year format. Review dates when exporting from other locales.
 * vCard 3.0 exports standard name, nickname, job title, phone, email, category and Gregorian birthday fields with optional custom social and Jalali fields. Notes and pictures are omitted. The reader supports common UTF-8 cards and folded lines. Legacy quoted-printable encodings, vendor fields and embedded photos may be lost. Use JSON or encrypted backups for a faithful round trip.

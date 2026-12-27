@@ -58,6 +58,11 @@ fun SpareContact.identity() =
         email.lowercase().trim(),
     )
 
+internal class BackupContents(
+    val contacts: List<SpareContact>,
+    val profiles: List<CompanyAccount> = emptyList(),
+)
+
 object Transfer {
     const val MAX = 16 * 1024 * 1024
     private val magic = "SPARE01".toByteArray()
@@ -77,7 +82,19 @@ object Transfer {
         }
     }
 
-    fun export(contacts: List<SpareContact>, password: String = ""): ByteArray {
+    fun export(contacts: List<SpareContact>, password: String = ""): ByteArray =
+        backup(contacts, password, emptyList(), false)
+
+    internal fun backup(
+        contacts: List<SpareContact>,
+        password: String,
+        profiles: List<CompanyAccount>,
+        includePasswords: Boolean = false,
+    ): ByteArray {
+        require(profiles.isEmpty() || password.length >= 8)
+        require(!includePasswords || password.length >= 8)
+        require(profiles.size <= 100 && contacts.size <= 10000)
+        require(contacts.isNotEmpty() || profiles.isNotEmpty())
         val list = JSONArray()
         var total = 0
         contacts.forEach { c ->
@@ -103,7 +120,19 @@ object Transfer {
             require(total < MAX - 256)
             list.put(obj)
         }
-        val bytes = JSONObject().put("version", 1).put("contacts", list).toString().toByteArray()
+        val root = JSONObject().put("version", 1).put("contacts", list)
+        if (profiles.isNotEmpty()) {
+            val settings = JSONArray()
+            profiles.forEach { a ->
+                val value = a.json(includePasswords)
+                total += value.toString().toByteArray().size + 1
+                require(total < MAX - 256)
+                settings.put(value)
+            }
+            root.put("accounts", settings)
+        }
+        val bytes = root.toString().toByteArray()
+        require(bytes.size <= MAX - 51)
         if (password.isEmpty()) return bytes
         require(password.length >= 8)
         val random = SecureRandom()
@@ -112,7 +141,10 @@ object Transfer {
         return magic + salt + iv + cipher(password, salt, iv, Cipher.ENCRYPT_MODE).doFinal(bytes)
     }
 
-    fun read(bytes: ByteArray, password: String = ""): List<SpareContact> {
+    fun read(bytes: ByteArray, password: String = ""): List<SpareContact> =
+        restore(bytes, password).contacts
+
+    internal fun restore(bytes: ByteArray, password: String = ""): BackupContents {
         require(bytes.size in 1..MAX)
         val encrypted = bytes.take(magic.size) == magic.toList()
         val payload =
@@ -127,42 +159,51 @@ object Transfer {
                     .doFinal(bytes, 35, bytes.size - 35)
             } else bytes
         val text = payload.decodeToString().removePrefix("\uFEFF").trim()
-        if (text.startsWith("BEGIN:VCARD", true)) return parseCards(text)
-        if (!encrypted && !text.startsWith("{")) return ContactCsv.parse(text)
+        if (text.startsWith("BEGIN:VCARD", true)) return BackupContents(parseCards(text))
+        if (!encrypted && !text.startsWith("{")) return BackupContents(ContactCsv.parse(text))
         val root = JSONObject(text)
         require(root.getInt("version") == 1)
         val array = root.getJSONArray("contacts")
-        require(array.length() in 1..10000)
-        return List(array.length()) { i ->
-            val o = array.getJSONObject(i)
-            fun num(key: String) = if (o.isNull(key)) null else o.getInt(key)
-            val person =
-                SpareContact(
-                        name = o.getString("name"),
-                        nickname = o.optString("nickname"),
-                        job = o.optString("job"),
-                        phone = o.optString("phone"),
-                        email = o.optString("email"),
-                        company = o.optBoolean("company"),
-                        category = o.optString("category"),
-                        notes = o.optString("notes"),
-                        instagram = o.optString("instagram"),
-                        telegram = o.optString("telegram"),
-                        favorite = o.optBoolean("favorite"),
-                        photo = o.optString("photo").ifBlank { null },
-                        birthCalendar = o.optString("calendar", "GREGORIAN"),
-                        birthYear = num("year"),
-                        birthMonth = num("month"),
-                        birthDay = num("day"),
-                    )
-                    .clean()
-            require(
-                listOf(person.birthYear, person.birthMonth, person.birthDay).all { it == null } ||
-                    person.birthday != null
-            )
-            person.photo?.let { Base64.getDecoder().decode(it) }
-            person
-        }
+        val accounts = if (encrypted) root.optJSONArray("accounts") else null
+        val count = accounts?.length() ?: 0
+        require(count <= 100 && array.length() <= 10000 && (count > 0 || array.length() > 0))
+        val profiles =
+            List(count) {
+                CompanyAccount.parse(requireNotNull(accounts).getJSONObject(it), restoring = true)
+            }
+        val contacts =
+            List(array.length()) { i ->
+                val o = array.getJSONObject(i)
+                fun num(key: String) = if (o.isNull(key)) null else o.getInt(key)
+                val person =
+                    SpareContact(
+                            name = o.getString("name"),
+                            nickname = o.optString("nickname"),
+                            job = o.optString("job"),
+                            phone = o.optString("phone"),
+                            email = o.optString("email"),
+                            company = o.optBoolean("company"),
+                            category = o.optString("category"),
+                            notes = o.optString("notes"),
+                            instagram = o.optString("instagram"),
+                            telegram = o.optString("telegram"),
+                            favorite = o.optBoolean("favorite"),
+                            photo = o.optString("photo").ifBlank { null },
+                            birthCalendar = o.optString("calendar", "GREGORIAN"),
+                            birthYear = num("year"),
+                            birthMonth = num("month"),
+                            birthDay = num("day"),
+                        )
+                        .clean()
+                require(
+                    listOf(person.birthYear, person.birthMonth, person.birthDay).all {
+                        it == null
+                    } || person.birthday != null
+                )
+                person.photo?.let { Base64.getDecoder().decode(it) }
+                person
+            }
+        return BackupContents(contacts, profiles)
     }
 
     private fun escape(s: String) =

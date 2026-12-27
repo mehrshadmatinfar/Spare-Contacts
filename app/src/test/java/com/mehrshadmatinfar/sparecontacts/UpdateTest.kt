@@ -31,12 +31,12 @@ class UpdateTest {
     @Test
     fun jalaliBirthSigns() {
         val b = Birthday(CalendarType.JALALI, 1404, 8, 2)
-        assertEquals("سال مار 🐍  ·  برج عقرب ♏", b.persianSigns())
+        assertEquals("Year of the Snake 🐍 · Scorpio ♏", b.persianSigns())
         assertEquals(b.persianSigns(), b.convert(CalendarType.GREGORIAN)!!.persianSigns())
-        assertEquals("برج عقرب ♏", b.copy(year = null).persianSigns())
-        assertTrue(parseBirth("2026-03-20")!!.persianSigns().contains("مار"))
-        assertTrue(parseBirth("2026-03-21")!!.persianSigns().contains("اسب"))
-        assertTrue(b.copy(year = 1387).persianSigns().contains("موش"))
+        assertEquals("Scorpio ♏", b.copy(year = null).persianSigns())
+        assertTrue(parseBirth("2026-03-20")!!.persianSigns().contains("Snake"))
+        assertTrue(parseBirth("2026-03-21")!!.persianSigns().contains("Horse"))
+        assertTrue(b.copy(year = 1387).persianSigns().contains("Rat"))
     }
 
     @Test

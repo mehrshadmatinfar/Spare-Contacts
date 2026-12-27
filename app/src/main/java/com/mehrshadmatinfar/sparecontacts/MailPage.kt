@@ -28,15 +28,16 @@ fun Context.copyLog() {
     val log = settings.getString("log", "").orEmpty()
     if (log.isBlank()) return toast("No entries yet.")
     getSystemService(ClipboardManager::class.java)
-        ?.setPrimaryClip(ClipData.newPlainText("Spare Contacts", log))
+        ?.setPrimaryClip(ClipData.newPlainText("Spare Contact", log))
     toast("Connection log copied")
 }
 
-private enum class Method(val title: String, val detail: String) {
+internal enum class Method(val title: String, val detail: String) {
     Active("ActiveSync", "Mobile Exchange · Directory or personal contacts"),
     Ews("Exchange Web Services", "Work server · Directory or personal contacts"),
     Graph("Microsoft Graph", "Microsoft 365 · Sign in with Microsoft"),
     Dav("CardDAV", "HTTPS address book collection"),
+    Device("Android account directory", "Link a directory already on this phone"),
 }
 
 private fun Context.deviceId(): String {
@@ -52,78 +53,68 @@ fun MailPage(vm: Book) {
     val ctx = LocalContext.current
     val all by vm.people.collectAsStateWithLifecycle()
     val saved = remember(all) { all.filter { it.company } }
-    var method by remember { mutableStateOf<Method?>(null) }
-    var accounts by remember { mutableStateOf(false) }
-    if (accounts) {
-        AccountDirectory(vm, saved) { accounts = false }
+    val book = vm.accounts
+    val active = book.items.firstOrNull { it.id == vm.directoryId && book.connected(it) }
+    if (active != null) {
+        key(active.id) {
+            val exit: () -> Unit = { vm.companyDirectory(false) }
+            if (active.method == Method.Device) AccountDirectory(vm, saved, active, null, exit)
+            else ConnectDirectory(vm, active.method, saved, active, false, exit)
+        }
         return
     }
-    val chosen = method
-    if (chosen == null) {
-        val last = ctx.settings.getString("lastCategory", "Work") ?: "Work"
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text("Directory", style = type.headlineLarge)
+    val ready = book.items.filter { book.connected(it) }
+    val last = ctx.settings.getString("lastCategory", "Work") ?: "Work"
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Directory", style = type.headlineLarge)
+        if (book.loading) LinearProgressIndicator()
+        else if (ready.isEmpty())
             Panel {
-                Option(
-                    Icons.Rounded.Business,
-                    "Company contacts",
-                    "${saved.size} saved · Browse offline",
-                ) {
-                    vm.companyDirectory(true)
+                Text("No connected accounts", style = type.titleMedium)
+                Text(
+                    "Connect an account in Settings to find people by name or email.",
+                    style = type.bodyMedium,
+                )
+                FilledTonalButton({ vm.manageAccounts() }) { Text("Open Accounts") }
+            }
+        else {
+            Section("Connected accounts")
+            Panel {
+                ready.forEachIndexed { i, a ->
+                    if (i != 0) HorizontalDivider()
+                    AccountRow(
+                        a,
+                        a.method.title +
+                            if (a.email.isNotBlank() && a.email != a.title) " · ${a.email}" else "",
+                    ) {
+                        vm.openDirectory(a.id)
+                    }
                 }
+            }
+        }
+        if (ready.isNotEmpty() && ready.size < book.items.size)
+            TextButton({ vm.manageAccounts() }) { Text("Review accounts that need sign-in") }
+        Section("Saved on this device")
+        Panel {
+            Option(
+                Icons.Rounded.Business,
+                "Company contacts",
+                "${saved.size} saved · Browse offline",
+            ) {
+                vm.companyDirectory(true)
             }
             val count = saved.count { it.category.equals(last, true) }
-            if (count > 0)
-                Panel {
-                    Option(Icons.Rounded.Folder, "$last · $count saved", "View company category") {
-                        vm.openCategory(saved.first { it.category.equals(last, true) }.category)
-                    }
-                }
-            Text(
-                "Choose a contact service approved by your organization. Only the selected method will be used.",
-                style = type.bodyMedium,
-                color = colors.onSurfaceVariant,
-            )
-            Panel {
-                Option(
-                    Icons.Rounded.AccountCircle,
-                    "Android account directory",
-                    "Use a connected account without signing in again",
-                ) {
-                    accounts = true
-                }
+            if (count > 0) {
                 HorizontalDivider()
-                for (choice in Method.entries) {
-                    Option(
-                        when (choice) {
-                            Method.Active -> Icons.Rounded.Sync
-                            Method.Ews -> Icons.Rounded.Business
-                            Method.Graph -> Icons.Rounded.Cloud
-                            Method.Dav -> Icons.Rounded.Dns
-                        },
-                        choice.title,
-                        choice.detail,
-                    ) {
-                        method = choice
-                    }
-                    if (choice != Method.Dav) HorizontalDivider()
+                Option(Icons.Rounded.Folder, "$last · $count saved", "Last company category") {
+                    vm.openCategory(saved.first { it.category.equals(last, true) }.category)
                 }
             }
-            Panel {
-                Option(
-                    Icons.Rounded.FolderOpen,
-                    "Other sources",
-                    "Google Contacts, vCard, CSV or backup",
-                ) {
-                    vm.importing = true
-                }
-            }
-            LogActions()
         }
-    } else key(chosen) { ConnectDirectory(vm, chosen, saved) { method = null } }
+    }
 }
 
 private fun Book.openCategory(value: String) {
@@ -141,10 +132,12 @@ internal fun LogActions() {
 }
 
 @Composable
-private fun ConnectDirectory(
+internal fun ConnectDirectory(
     vm: Book,
     method: Method,
     saved: List<SpareContact>,
+    account: CompanyAccount?,
+    setup: Boolean,
     exit: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -152,65 +145,39 @@ private fun ConnectDirectory(
     val graph = method == Method.Graph
     val active = method == Method.Active
     val dav = method == Method.Dav
-    var mode by remember { mutableIntStateOf(if (dav) 1 else 0) }
+    var mode by remember { mutableIntStateOf(account?.mode ?: if (dav) 1 else 0) }
     val search = mode == 0
-    var version by remember { mutableIntStateOf(0) }
     val versions = listOf("14.1", "12.1", "16.1")
+    var version by remember {
+        mutableIntStateOf(versions.indexOf(account?.protocol).coerceAtLeast(0))
+    }
     val protocol = versions[version]
     var term by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-    var login by remember { mutableStateOf("") }
-    var server by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf(account?.email.orEmpty()) }
+    var login by remember { mutableStateOf(account?.login.orEmpty()) }
+    var server by remember { mutableStateOf(if (graph) "" else account?.endpoint.orEmpty()) }
     var secret by remember { mutableStateOf("") }
-    var clientId by remember { mutableStateOf(ctx.settings.getString("clientId", "").orEmpty()) }
+    var clientId by remember {
+        mutableStateOf(
+            if (graph) account?.endpoint ?: ctx.settings.getString("clientId", "").orEmpty() else ""
+        )
+    }
+    var labelName by remember { mutableStateOf(account?.name.orEmpty()) }
+    var icon by remember { mutableIntStateOf(account?.icon ?: 0) }
+    var photo by remember { mutableStateOf(account?.photo) }
     var job by remember { mutableStateOf<Job?>(null) }
     var deviceCode by remember { mutableStateOf<DeviceCode?>(null) }
     var status by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<SpareContact>?>(null) }
+    var results by remember { mutableStateOf(if (setup) null else vm.directoryResults) }
     var category by remember {
         mutableStateOf(ctx.settings.getString("lastCategory", "Work") ?: "Work")
-    }
-    val vault = remember { CompanyVault(ctx, method.name) }
-    var stored by remember { mutableStateOf<CompanyAccount?>(null) }
-    var rememberLogin by remember { mutableStateOf(false) }
-    var unavailable by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(!graph) }
-    LaunchedEffect(method) {
-        if (!graph) {
-            val loaded = withContext(Dispatchers.IO) { runCatching { vault.load() } }
-            unavailable = loaded.isFailure
-            loaded.getOrNull()?.let {
-                server = it.endpoint
-                email = it.email
-                login = it.login
-                version = versions.indexOf(it.protocol).coerceAtLeast(0)
-                stored = it
-            }
-            loading = false
-        }
-    }
-    fun forget() {
-        loading = true
-        scope.launch {
-            val removed = withContext(Dispatchers.IO) { runCatching { vault.forget() }.isSuccess }
-            stored = null
-            secret = ""
-            server = ""
-            email = ""
-            login = ""
-            rememberLogin = false
-            unavailable = !removed
-            status =
-                if (removed) "Account forgotten. Saved contacts are unchanged."
-                else "Could not remove the account key. Try again."
-            loading = false
-        }
     }
     val endpoint =
         remember(server) {
             runCatching {
                     when (method) {
-                        Method.Graph -> null
+                        Method.Graph,
+                        Method.Device -> null
                         Method.Active -> activeEndpoint(server)
                         Method.Ews -> exchangeEndpoint(server)
                         Method.Dav ->
@@ -229,8 +196,10 @@ private fun ConnectDirectory(
         }
     fun back() {
         if (job != null) job?.cancel()
-        else if (results != null) results = null
-        else {
+        else if (results != null) {
+            results = null
+            vm.directoryResults = null
+        } else {
             secret = ""
             exit()
         }
@@ -238,8 +207,12 @@ private fun ConnectDirectory(
     BackHandler { back() }
     fun connect() {
         if (job != null) return
-        val savedAccount = stored
-        if (savedAccount != null && savedAccount.endpoint != endpoint?.toString()) return
+        val savedAccount = account.takeUnless { setup }
+        if (
+            !setup &&
+                (savedAccount == null || (!graph && savedAccount.endpoint != endpoint?.toString()))
+        )
+            return
         val password = savedAccount?.password ?: secret
         secret = ""
         val op =
@@ -251,12 +224,40 @@ private fun ConnectDirectory(
         val label = method.title + (if (active) " $protocol" else "") + " · " + op
         val address = email.trim()
         val username = login.trim().ifBlank { address }
-        val name = term.trim()
+        val name =
+            if (setup && search && term.isBlank()) {
+                if (active) address
+                else if (graph) "" else username.substringAfterLast('\\').substringBefore('@')
+            } else term.trim()
         val appId = clientId.trim()
         val started = android.os.SystemClock.elapsedRealtime()
         fun record(message: String) {
             val elapsed = android.os.SystemClock.elapsedRealtime() - started
             ctx.record(label, "$message · $elapsed ms")
+        }
+        var graphSession: String? = null
+        val profile =
+            if (setup)
+                CompanyAccount(
+                    if (graph) appId else requireNotNull(endpoint).toString(),
+                    address,
+                    login.trim(),
+                    password,
+                    protocol,
+                    method,
+                    account?.id ?: UUID.randomUUID().toString(),
+                    labelName.trim(),
+                    icon,
+                    photo,
+                    mode,
+                )
+            else null
+        if (
+            profile != null &&
+                vm.accounts.items.any { it.id != profile.id && it.identity == profile.identity }
+        ) {
+            status = "This account is already saved. Select it in Accounts to sign in again."
+            return
         }
         status = ""
         job =
@@ -265,6 +266,7 @@ private fun ConnectDirectory(
                     val list =
                         withContext(Dispatchers.IO) {
                             when (method) {
+                                Method.Device -> error("Use Android directory")
                                 Method.Active -> {
                                     val source =
                                         ActiveContacts(
@@ -286,10 +288,17 @@ private fun ConnectDirectory(
                                     val permission =
                                         if (mode == 1) "Contacts.Read" else "User.ReadBasic.All"
                                     val token =
-                                        Providers.token(appId, permission) {
-                                            withContext(Dispatchers.Main) { deviceCode = it }
-                                        }
-                                    Providers.graph(token, mode != 1, if (search) name else "")
+                                        if (setup)
+                                            Providers.token(appId, permission) {
+                                                withContext(Dispatchers.Main) { deviceCode = it }
+                                            }
+                                        else
+                                            requireNotNull(
+                                                vm.accounts.sessions[requireNotNull(account).id]
+                                            )
+                                    graphSession = token
+                                    if (setup && search && name.isBlank()) emptyList()
+                                    else Providers.graph(token, mode != 1, if (search) name else "")
                                 }
                                 Method.Dav ->
                                     Providers.cardDav(
@@ -299,43 +308,40 @@ private fun ConnectDirectory(
                                     )
                             }.distinctBy { it.saveKey() }
                         }
-                    if (
-                        !graph &&
-                            (rememberLogin ||
-                                (active &&
-                                    savedAccount != null &&
-                                    savedAccount.protocol != protocol))
-                    ) {
-                        val account =
-                            CompanyAccount(
-                                requireNotNull(endpoint).toString(),
-                                address,
-                                login.trim(),
-                                password,
-                                protocol,
-                            )
-                        val ok =
-                            withContext(Dispatchers.IO) {
-                                runCatching { vault.save(account) }.isSuccess
-                            }
-                        if (ok) {
-                            stored = account
-                            rememberLogin = false
-                            ctx.toast("Account saved on this device")
-                        } else {
-                            vm.error =
-                                "Connected, but secure storage was unavailable. The new login was not saved."
-                        }
-                    }
-                    results = list
                     status = "Received ${list.size} contacts"
-                    record(status)
+                    if (profile != null) {
+                        try {
+                            vm.accounts.save(profile, graphSession, signedIn = true)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            status =
+                                "Connected, but secure storage was unavailable. The account was not saved."
+                            record(status)
+                            return@launch
+                        }
+                        val showRows = !search || term.isNotBlank()
+                        if (!showRows) status = "Account connected"
+                        record(status)
+                        ctx.toast("Account added to Directory")
+                        vm.openDirectory(profile.id, if (showRows) list else null)
+                    } else {
+                        results = list
+                        vm.directoryResults = list
+                        record(status)
+                    }
                 } catch (e: CancellationException) {
                     record("Cancelled")
                     throw e
                 } catch (e: Exception) {
                     status = diagnostic(e)
                     record(status)
+                    if (!setup && status.startsWith("HTTP 401")) {
+                        account?.let { vm.accounts.requireSignIn(it.id) }
+                        vm.companyDirectory(false)
+                        vm.error =
+                            "Sign-in required. Open Settings → Accounts and check your login."
+                    }
                 } finally {
                     deviceCode = null
                     job = null
@@ -343,30 +349,27 @@ private fun ConnectDirectory(
             }
     }
     val ready =
-        (!search || term.trim().length in 2..256) &&
-            if (graph) clientId.isNotBlank()
+        (!search || (setup && term.isBlank()) || term.trim().length in 2..256) &&
+            if (graph) clientId.isNotBlank() && labelName.isNotBlank()
             else
                 endpoint != null &&
-                    (stored != null || secret.isNotBlank()) &&
+                    (!setup || secret.isNotBlank()) &&
                     (email.isNotBlank() || login.isNotBlank()) &&
                     (!active || '@' in email)
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(::back) {
-                Text(if (job != null) "Cancel" else if (results != null) "Back" else "Methods")
-            }
+            TextButton(::back) { Text(if (job != null) "Cancel" else "Back") }
             Text(
-                method.title,
+                if (setup) method.title else account?.title.orEmpty(),
                 style = type.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            IconButton({ ctx.copyLog() }) { Icon(Icons.Rounded.ContentCopy, "Copy log") }
+            if (setup) IconButton({ ctx.copyLog() }) { Icon(Icons.Rounded.ContentCopy, "Copy log") }
         }
         val rows = results
         when {
-            loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
             job != null ->
                 Column(
                     Modifier.verticalScroll(rememberScrollState()),
@@ -391,7 +394,16 @@ private fun ConnectDirectory(
                         .padding(bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (!dav)
+                    if (setup) {
+                        ProfileFields(vm, labelName, icon, photo) { n, i, p ->
+                            labelName = n
+                            icon = i
+                            photo = p
+                        }
+                        HorizontalDivider()
+                        Text("Connection", style = type.titleMedium)
+                    }
+                    if (!dav && (!graph || setup))
                         Choices(
                             if (graph) listOf("Search", "Personal", "Organization")
                             else listOf("Directory", "Personal contacts"),
@@ -400,14 +412,20 @@ private fun ConnectDirectory(
                             mode = it
                             status = ""
                         }
-                    if (active) {
+                    if (active && setup) {
                         Text("Protocol version", style = type.labelMedium)
                         Choices(versions, version) {
                             version = it
                             status = ""
                         }
                     }
-                    if (search) {
+                    if (search && setup) {
+                        Text(
+                            if (graph) "Sign in to enable directory search."
+                            else "Sign-in checks directory access using your email or username.",
+                            style = type.bodySmall,
+                        )
+                    } else if (search) {
                         Field("Name, alias or email", term) { term = it }
                         Text(
                             "Search up to 100 matches. Save results to a category for offline use.",
@@ -420,9 +438,9 @@ private fun ConnectDirectory(
                             else "Download contacts from your address book for review.",
                             style = type.bodyMedium,
                         )
-                    if (graph) {
+                    if (setup && graph) {
                         Text(
-                            "Requires an Entra public client ID with " +
+                            "Enter an account name and an Entra public client ID with " +
                                 if (mode == 1) "Contacts.Read." else "User.ReadBasic.All.",
                             style = type.bodyMedium,
                         )
@@ -430,20 +448,7 @@ private fun ConnectDirectory(
                         TextButton({ ctx.open("$PROJECT/blob/main/docs/ARCHITECTURE.md") }) {
                             Text("Registration guide")
                         }
-                    } else if (stored != null || unavailable) {
-                        Panel {
-                            Text(
-                                if (unavailable) "Saved account unavailable"
-                                else "Saved company account",
-                                style = type.titleMedium,
-                            )
-                            stored?.let {
-                                Text(it.login.ifBlank { it.email })
-                                Text(it.endpoint, style = type.bodySmall)
-                            }
-                            TextButton(::forget) { Text("Forget account") }
-                        }
-                    } else {
+                    } else if (setup) {
                         Field(
                             if (dav) "HTTPS collection URL" else "Server or webmail URL",
                             server,
@@ -468,23 +473,24 @@ private fun ConnectDirectory(
                             login = it
                         }
                         Secret(if (dav) "App password" else "Password", secret) { secret = it }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(rememberLogin, { rememberLogin = it })
-                            Text("Remember this account on this device")
-                        }
                         Text(
-                            "After a successful connection, the optional saved login is encrypted for this server. Anyone using the unlocked app can use it. Use only if your organization permits it.",
+                            "Signing in saves this login encrypted on this device. Anyone who can open the app can use it.",
                             style = type.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
                     }
                     Button(::connect, Modifier.fillMaxWidth(), enabled = ready) {
-                        Text(if (search) "Search directory" else "Download contacts")
+                        Text(
+                            if (setup) "Sign in"
+                            else if (search) "Search directory" else "Download contacts"
+                        )
                     }
                     if (status.isNotBlank())
                         Panel {
                             Text(status, color = colors.onSurface)
-                            LogActions()
+                            if (setup) LogActions()
+                            else
+                                Text("For sign-in and logs, open Settings.", style = type.bodySmall)
                         }
                 }
         }

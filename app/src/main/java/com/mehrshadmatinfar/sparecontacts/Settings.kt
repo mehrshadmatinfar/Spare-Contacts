@@ -49,6 +49,8 @@ fun Settings(vm: Book, people: List<SpareContact>) {
                 vm.error = "Enable notifications in Android settings to get birthday reminders."
         }
     var logs by remember { mutableStateOf(false) }
+    var includeProfiles by remember { mutableStateOf(true) }
+    var includePasswords by remember { mutableStateOf(false) }
     var backup by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     var encrypted by remember { mutableStateOf(true) }
@@ -57,6 +59,8 @@ fun Settings(vm: Book, people: List<SpareContact>) {
             if (uri != null) {
                 val secret = password
                 val protect = encrypted
+                val profiles = if (protect && includeProfiles) vm.accounts.items else emptyList()
+                val secrets = profiles.isNotEmpty() && includePasswords
                 if (protect && secret.isEmpty())
                     vm.error = "The password was cleared. Please start the backup again."
                 else
@@ -64,7 +68,13 @@ fun Settings(vm: Book, people: List<SpareContact>) {
                         "Couldn’t create a backup. Check storage and the 16 MiB file limit."
                     ) {
                         withContext(Dispatchers.IO) {
-                            val bytes = Transfer.export(people, if (protect) secret else "")
+                            val bytes =
+                                Transfer.backup(
+                                    people,
+                                    if (protect) secret else "",
+                                    profiles,
+                                    secrets,
+                                )
                             requireNotNull(ctx.contentResolver.openOutputStream(uri, "wt")).use {
                                 it.write(bytes)
                             }
@@ -78,6 +88,16 @@ fun Settings(vm: Book, people: List<SpareContact>) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 22.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        Panel {
+            Option(
+                Icons.Rounded.ManageAccounts,
+                "Accounts",
+                if (vm.accounts.items.isEmpty()) "Add a work or personal account"
+                else "${vm.accounts.items.size} saved · Manage sign-in and icons",
+            ) {
+                vm.manageAccounts()
+            }
+        }
         Section("Appearance")
         Choices(Mode.entries.map { it.name }, vm.mode.ordinal) {
             vm.update(mode = Mode.entries[it])
@@ -124,7 +144,7 @@ fun Settings(vm: Book, people: List<SpareContact>) {
                 ctx.refresh()
             }
             Text(
-                "Long-press your home screen and open Widgets. Choose Spare Contacts, then Jalali or Miladi. Choose 1 × 1, 2 × 1 or 4 × 1. Today’s birthdays stand out. Photos and names are visible on your home screen.",
+                "Long-press your home screen and open Widgets. Choose Spare Contact, then Jalali or Gregorian. Choose 1 × 1, 2 × 1 or 4 × 1. Today’s birthdays stand out. Photos and names are visible on your home screen.",
                 style = type.bodySmall,
             )
         }
@@ -133,18 +153,22 @@ fun Settings(vm: Book, people: List<SpareContact>) {
             Option(
                 Icons.Rounded.PersonAddAlt1,
                 "Import or restore",
-                "Phone, email providers, VCF, CSV or backup",
+                "Phone, vCard, CSV or encrypted backup",
             ) {
                 vm.importing = true
             }
             Option(
                 Icons.Rounded.Save,
-                "Back up contacts",
-                "${people.size} contacts · Spare and Company, including photos and notes",
+                "Back up data",
+                "${people.size} contacts · ${vm.accounts.items.size} accounts",
             ) {
-                if (people.isEmpty()) vm.error = "Add a contact before making a backup."
+                if (vm.accounts.loading) vm.error = "Accounts are loading. Try again shortly."
+                else if (people.isEmpty() && vm.accounts.items.isEmpty())
+                    vm.error = "Add a contact or an account before making a backup."
                 else {
                     encrypted = true
+                    includeProfiles = true
+                    includePasswords = false
                     password = ""
                     backup = true
                 }
@@ -169,7 +193,7 @@ fun Settings(vm: Book, people: List<SpareContact>) {
                     Modifier.size(52.dp),
                 )
                 Column {
-                    Text("Spare Contacts ${BuildConfig.VERSION_NAME}", style = type.titleMedium)
+                    Text("Spare Contact", style = type.titleMedium)
                     Text("Mehrshad Matinfar")
                 }
             }
@@ -194,17 +218,53 @@ fun Settings(vm: Book, people: List<SpareContact>) {
         }
         AlertDialog(
             onDismissRequest = { cancel() },
-            title = { Text("Back up contacts") },
+            title = { Text("Back up data") },
             text = {
                 Column(
                     Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(encrypted, { encrypted = it })
+                        Checkbox(
+                            encrypted,
+                            {
+                                encrypted = it
+                                includePasswords = false
+                            },
+                            enabled = people.isNotEmpty(),
+                        )
                         Text("Encrypt backup")
                     }
                     if (encrypted) {
+                        if (vm.accounts.items.isNotEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    includeProfiles,
+                                    {
+                                        includeProfiles = it
+                                        includePasswords = false
+                                    },
+                                    enabled = people.isNotEmpty(),
+                                )
+                                Text("Accounts and icons (${vm.accounts.items.size})")
+                            }
+                            if (
+                                includeProfiles &&
+                                    vm.accounts.items.any { it.password.isNotEmpty() }
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(includePasswords, { includePasswords = it })
+                                    Text("Include saved account passwords")
+                                }
+                                Text(
+                                    if (includePasswords)
+                                        "Anyone with the backup password can use these logins. Only include them if your organization permits it."
+                                    else
+                                        "Sign in again after restoring. Session tokens are always excluded.",
+                                    style = type.bodySmall,
+                                )
+                            }
+                        }
                         Secret("Password · 8+ characters", password) { password = it }
                         Secret("Confirm password", again) { again = it }
                         Text(
@@ -213,7 +273,7 @@ fun Settings(vm: Book, people: List<SpareContact>) {
                         )
                     } else
                         Text(
-                            "Anyone with the JSON file can read your contacts, photos and notes.",
+                            "Anyone with the JSON file can read your contacts, photos and notes. Accounts are excluded.",
                             color = colors.error,
                         )
                 }
@@ -223,7 +283,7 @@ fun Settings(vm: Book, people: List<SpareContact>) {
                     {
                         backup = false
                         save.launch(
-                            "SpareContacts-${vm.today}." + if (encrypted) "spare" else "json"
+                            "SpareContact-${vm.today}." + if (encrypted) "spare" else "json"
                         )
                     },
                     enabled = !encrypted || (password.length >= 8 && password == again),
@@ -268,6 +328,12 @@ fun Settings(vm: Book, people: List<SpareContact>) {
 
 @Composable
 fun Preview(vm: Book, list: List<SpareContact>, existing: List<SpareContact>) {
+    val profiles =
+        vm.restoreProfiles
+            .filter { p -> vm.accounts.items.none { it.identity == p.identity } }
+            .distinctBy { it.identity }
+    var restoreAccounts by remember(vm.restoreProfiles) { mutableStateOf(true) }
+    val withProfiles = restoreAccounts && profiles.isNotEmpty()
     val suggested =
         remember(list, existing) {
             val seen = existing.map { it.identity() }.toMutableSet()
@@ -300,39 +366,84 @@ fun Preview(vm: Book, list: List<SpareContact>, existing: List<SpareContact>) {
                                     )
                                 else p
                             }
-                        }
+                        },
+                        withProfiles,
                     )
                 },
                 Modifier.navigationBarsPadding().fillMaxWidth().padding(16.dp),
-                enabled = selected.isNotEmpty(),
+                enabled = !vm.accounts.loading && (selected.isNotEmpty() || withProfiles),
             ) {
-                Text("Import ${selected.size} contacts")
+                Text(
+                    if (withProfiles)
+                        if (selected.isEmpty())
+                            "Restore ${profiles.size} " +
+                                if (profiles.size == 1) "account" else "accounts"
+                        else
+                            "Restore ${selected.size} contacts · ${profiles.size} " +
+                                if (profiles.size == 1) "account" else "accounts"
+                    else "Import ${selected.size} contacts"
+                )
             }
         },
     ) { pad ->
         LazyColumn(Modifier.fillMaxSize().padding(pad).padding(horizontal = 16.dp)) {
-            item {
-                Text(
-                    "Adds private copies. Likely duplicates are unchecked. Existing records stay unchanged.",
-                    style = type.bodySmall,
-                )
-                Field("Search", query) { query = it }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        emails,
-                        { v ->
-                            emails = v
-                            selected =
-                                suggested.filter { !v || list[it].email.isNotBlank() }.toSet()
-                        },
+            if (vm.restoreProfiles.isNotEmpty())
+                item {
+                    Panel {
+                        if (profiles.isEmpty()) Text("These accounts are already on this device.")
+                        else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(restoreAccounts, { restoreAccounts = it })
+                                Text("Restore accounts and icons", style = type.titleMedium)
+                            }
+                            for (a in profiles) Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                AccountImage(a.title, a.icon, a.photo)
+                                Column {
+                                    Text(a.title)
+                                    Text(
+                                        a.method.title +
+                                            " · " +
+                                            if (a.password.isNotEmpty()) "Includes password"
+                                            else "Sign in again",
+                                        style = type.bodySmall,
+                                    )
+                                    if (a.method != Method.Device && a.method != Method.Graph)
+                                        Text(a.endpoint, style = type.bodySmall)
+                                }
+                            }
+                            Text(
+                                "Check each server before restoring. Existing accounts are skipped.",
+                                style = type.bodySmall,
+                            )
+                        }
+                    }
+                }
+            if (list.isNotEmpty())
+                item {
+                    Text(
+                        "Adds private copies. Likely duplicates are unchecked. Existing records stay unchanged.",
+                        style = type.bodySmall,
                     )
-                    Text("Names and email addresses only", style = type.bodyMedium)
+                    Field("Search", query) { query = it }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            emails,
+                            { v ->
+                                emails = v
+                                selected =
+                                    suggested.filter { !v || list[it].email.isNotBlank() }.toSet()
+                            },
+                        )
+                        Text("Names and email addresses only", style = type.bodyMedium)
+                    }
+                    Row {
+                        TextButton({ selected = selected + filtered }) { Text("Select shown") }
+                        TextButton({ selected = emptySet() }) { Text("Clear all") }
+                    }
                 }
-                Row {
-                    TextButton({ selected = selected + filtered }) { Text("Select shown") }
-                    TextButton({ selected = emptySet() }) { Text("Clear all") }
-                }
-            }
             items(filtered, key = { it }) { i ->
                 val p = list[i]
                 Row(

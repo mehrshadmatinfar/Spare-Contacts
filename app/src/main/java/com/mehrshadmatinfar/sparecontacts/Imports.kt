@@ -18,20 +18,14 @@ import kotlinx.coroutines.*
 @Composable
 fun Imports(vm: Book) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     var provider by remember { mutableStateOf("") }
-    var job by remember { mutableStateOf<Job?>(null) }
-    var device by remember { mutableStateOf<DeviceCode?>(null) }
     var locked by remember { mutableStateOf<ByteArray?>(null) }
     var pass by remember { mutableStateOf("") }
-    var server by remember { mutableStateOf("") }
-    var user by remember { mutableStateOf("") }
-    var id by remember { mutableStateOf(ctx.settings.getString("clientId", "").orEmpty()) }
     val open =
         rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? ->
             if (uri != null)
                 vm.runTask(
-                    "Check that this is a valid VCF, CSV or Spare Contacts backup up to 16 MiB."
+                    "Check that this is a valid VCF, CSV or Spare Contact backup up to 16 MiB."
                 ) {
                     val bytes =
                         withContext(Dispatchers.IO) {
@@ -43,13 +37,7 @@ fun Imports(vm: Book) {
         }
     fun file() = open.launch(arrayOf("*/*"))
     fun close() {
-        job?.cancel()
-        job = null
-        server = ""
-        user = ""
-        pass = ""
         provider = ""
-        device = null
     }
     Scaffold(topBar = { Bar("Import or restore", vm::back) }) { pad ->
         Column(
@@ -80,44 +68,23 @@ fun Imports(vm: Book) {
                     file()
                 }
             }
-            Section("Email accounts")
             Panel {
                 Option(
-                    Icons.Rounded.Business,
-                    "Work directory",
-                    "Find colleagues or download address books",
+                    Icons.Rounded.ManageAccounts,
+                    "Accounts",
+                    "Connect or manage an address book in Settings",
                 ) {
                     vm.importing = false
-                    vm.page = Page.Mail
+                    vm.manageAccounts()
                 }
-            }
-            Panel {
                 Option(
                     Icons.Rounded.Email,
-                    "Google Contacts · Gmail",
-                    "Sign in with your browser and export a vCard or CSV",
+                    "Google Contacts",
+                    "Import a Google CSV or vCard export",
                 ) {
                     provider = "Google"
                 }
-                Option(
-                    Icons.Rounded.Cloud,
-                    "Outlook · Exchange Online",
-                    "Microsoft sign-in with a public client ID",
-                ) {
-                    provider = "Microsoft"
-                }
-                Option(Icons.Rounded.Dns, "CardDAV", "Connect to an HTTPS address book") {
-                    provider = "CardDAV"
-                }
             }
-            Text(
-                "These options do not add accounts to Android. You can choose email addresses only during review. Other providers can export a vCard or CSV for file import.",
-                style = type.bodySmall,
-            )
-            Text(
-                "Connection errors appear here and in Settings → Connection log.",
-                style = type.bodySmall,
-            )
         }
     }
     locked?.let { bytes ->
@@ -134,10 +101,11 @@ fun Imports(vm: Book) {
                         val secret = pass
                         pass = ""
                         vm.runTask("Incorrect password or damaged backup.") {
-                            val list =
-                                withContext(Dispatchers.Default) { Transfer.read(bytes, secret) }
+                            val contents =
+                                withContext(Dispatchers.Default) { Transfer.restore(bytes, secret) }
                             locked = null
-                            vm.review(list)
+                            vm.restoreProfiles = contents.profiles
+                            vm.review(contents.contacts)
                         }
                     },
                     enabled = pass.isNotEmpty() && !vm.busy,
@@ -176,88 +144,4 @@ fun Imports(vm: Book) {
                 }
             },
         )
-    else if (provider.isNotBlank()) {
-        val ms = provider == "Microsoft"
-        val code = device
-        AlertDialog(
-            onDismissRequest = { close() },
-            title = { Text(provider) },
-            text = {
-                Column(
-                    Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (job != null) {
-                        LinearProgressIndicator()
-                        if (code != null) {
-                            Text(
-                                "Use this code on Microsoft’s sign-in page. Approve read-only contact access, then return here."
-                            )
-                            Text(code.code, style = type.headlineMedium)
-                            Button({ ctx.open(code.url) }) { Text("Sign in with Microsoft") }
-                        } else Text("Connecting…")
-                    } else if (ms) {
-                        Text(
-                            "Enter an Entra public client ID registered for Contacts.Read. The ID is saved on this device. Tokens are used once."
-                        )
-                        Field("Application (client) ID", id) { id = it.trim() }
-                        TextButton({ ctx.open("$PROJECT/blob/main/docs/ARCHITECTURE.md") }) {
-                            Text("Registration guide")
-                        }
-                    } else {
-                        Text(
-                            "Use the exact address book URL and an app-specific password from your provider. Credentials are sent only to that server and are not saved."
-                        )
-                        Field("HTTPS collection URL", server) { server = it }
-                        Field("Username", user) { user = it }
-                        Secret("App password", pass) { pass = it }
-                    }
-                }
-            },
-            confirmButton = {
-                if (job == null)
-                    TextButton(
-                        {
-                            val source = provider
-                            val secret = pass
-                            pass = ""
-                            if (ms) ctx.settings.edit().putString("clientId", id).apply()
-                            job =
-                                scope.launch {
-                                    try {
-                                        val list =
-                                            withContext(Dispatchers.IO) {
-                                                if (ms)
-                                                    Providers.microsoft(id) {
-                                                        withContext(Dispatchers.Main) {
-                                                            device = it
-                                                        }
-                                                    }
-                                                else Providers.cardDav(server, user, secret)
-                                            }
-                                        ctx.record(source, "Connected")
-                                        vm.review(list)
-                                        provider = ""
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        val message = diagnostic(e)
-                                        ctx.record(source, message)
-                                        vm.error = message
-                                    } finally {
-                                        job = null
-                                        device = null
-                                    }
-                                }
-                        },
-                        enabled =
-                            if (ms) id.isNotBlank()
-                            else server.isNotBlank() && user.isNotBlank() && pass.isNotBlank(),
-                    ) {
-                        Text("Connect")
-                    }
-            },
-            dismissButton = { TextButton({ close() }) { Text("Cancel") } },
-        )
-    }
 }
